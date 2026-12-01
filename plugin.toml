@@ -1,0 +1,9 @@
+name = "cantus-yt"
+version = "0.1.0"
+author = "MJ"
+description = "YouTube & YouTube Music audio source plugin for Cantus"
+capabilities = ["source"]
+
+[runtime]
+kind = "ipc_process"
+command = ["./target/release/cantus-yt"]

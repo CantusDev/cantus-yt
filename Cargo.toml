@@ -1,0 +1,15 @@
+[package]
+name = "cantus-yt"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+regex = "1.11"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+rquickjs = { version = "0.13", features = ["classes", "properties", "macro"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+toml = "1.2"
+url = "2"
