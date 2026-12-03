@@ -12,6 +12,7 @@ mod clients;
 mod config;
 mod handlers;
 mod innertube;
+mod js_utils;
 mod remote;
 
 use cipher::CipherManager;

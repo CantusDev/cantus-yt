@@ -2,17 +2,15 @@
 pub mod player;
 pub mod types;
 pub mod url_solver;
-mod worker;
 
 pub use player::{normalize_player_url, parse_sts_timestamp};
-pub use types::{CipherError, SolveResult, WorkerMessage};
+pub use types::{CipherError, SolveResult};
 pub use url_solver::parse_signature_cipher;
 use url_solver::assemble_stream_url;
-use worker::start_worker_thread;
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::{RwLock, mpsc, oneshot};
+use tokio::sync::RwLock;
 use url::Url;
 
 #[derive(Clone)]
@@ -22,7 +20,6 @@ pub struct CipherManager {
     sts_cache: Arc<RwLock<HashMap<String, String>>>,
     dynamic_player_url: Arc<RwLock<Option<String>>>,
     dynamic_sts: Arc<RwLock<Option<String>>>,
-    worker_tx: mpsc::Sender<WorkerMessage>,
 }
 
 impl Default for CipherManager {
@@ -32,11 +29,8 @@ impl Default for CipherManager {
 }
 
 impl CipherManager {
-    /// Creates a new `CipherManager` instance and spawns background `QuickJS` worker thread.
+    /// Creates a new `CipherManager` instance.
     pub fn new() -> Result<Self, CipherError> {
-        let (tx, rx) = mpsc::channel::<WorkerMessage>(64);
-        start_worker_thread(rx)?;
-
         let http_client = reqwest::Client::builder()
             .build()
             .map_err(CipherError::HttpError)?;
@@ -47,7 +41,6 @@ impl CipherManager {
             sts_cache: Arc::new(RwLock::new(HashMap::new())),
             dynamic_player_url: Arc::new(RwLock::new(None)),
             dynamic_sts: Arc::new(RwLock::new(None)),
-            worker_tx: tx,
         })
     }
 
@@ -165,7 +158,7 @@ impl CipherManager {
         Ok(sts)
     }
 
-    /// Dispatches cipher challenge solving (n-parameter and/or signature) to `QuickJS` worker.
+    /// Dispatches cipher challenge solving via `cantus-js-utils` sidecar.
     pub async fn solve_cipher(
         &self,
         player_script_or_url: &str,
@@ -173,20 +166,32 @@ impl CipherManager {
         sig: Option<String>,
     ) -> Result<SolveResult, CipherError> {
         let player_code = self.resolve_player_code(player_script_or_url).await?;
-        let (tx, rx) = oneshot::channel();
-
-        self.worker_tx
-            .send(WorkerMessage::Cipher {
-                player_code,
-                n_param,
-                sig,
-                respond_to: tx,
-            })
+        let js = crate::js_utils::JsUtilsClient::discover().ok_or_else(|| {
+            CipherError::SolverFailed(
+                "cantus-js-utils not found (set CANTUS_JS_UTILS_CMD or configure remote_cipher)".into(),
+            )
+        })?;
+        let res = js
+            .call(
+                "eval",
+                serde_json::json!({
+                    "dom": true,
+                    "url": "https://www.youtube.com/",
+                    "code": format!("(() => {{ {}; return {{ n: args.n, sig: args.sig }}; }})()", player_code),
+                    "args": { "n": n_param, "sig": sig }
+                }),
+            )
             .await
-            .map_err(|e| CipherError::ChannelClosed(e.to_string()))?;
-
-        rx.await.map_err(|_| CipherError::Cancelled)?
+            .map_err(CipherError::SolverFailed)?;
+        Ok(SolveResult {
+            n: res.get("n").and_then(|v| v.as_str()).map(str::to_string),
+            sig: res.get("sig").and_then(|v| v.as_str()).map(str::to_string),
+            mode: "js_utils".into(),
+            resolved_url: None,
+        })
     }
+
+    /// Solves only the `n` parameter transformation.
 
     /// Solves the n-parameter challenge using AST / EJS solver.
     ///
@@ -217,26 +222,37 @@ impl CipherManager {
             .ok_or_else(|| CipherError::SolverFailed("failed to decipher signature".into()))
     }
 
-    /// Solves stream URL via `QuickJS` isolate DOM eval fallback if AST solver cannot solve it.
+    /// Solves stream URL via `cantus-js-utils` DOM eval.
     pub async fn solve_eval(
         &self,
         player_script_or_url: &str,
         stream_url: &str,
     ) -> Result<String, CipherError> {
         let player_code = self.resolve_player_code(player_script_or_url).await?;
-        let (tx, rx) = oneshot::channel();
-
-        self.worker_tx
-            .send(WorkerMessage::Eval {
-                player_code: (*player_code).clone(),
-                stream_url: stream_url.to_string(),
-                respond_to: tx,
-            })
+        let js = crate::js_utils::JsUtilsClient::discover().ok_or_else(|| {
+            CipherError::SolverFailed(
+                "cantus-js-utils not found (set CANTUS_JS_UTILS_CMD or configure remote_cipher)".into(),
+            )
+        })?;
+        let res = js
+            .call(
+                "eval",
+                serde_json::json!({
+                    "dom": true,
+                    "url": "https://www.youtube.com/",
+                    "code": format!("(() => {{ {}; return args.stream_url; }})()", player_code),
+                    "args": { "stream_url": stream_url }
+                }),
+            )
             .await
-            .map_err(|e| CipherError::ChannelClosed(e.to_string()))?;
-
-        rx.await.map_err(|_| CipherError::Cancelled)?
+            .map_err(CipherError::SolverFailed)?;
+        match res {
+            serde_json::Value::String(u) => Ok(u),
+            _ => Err(CipherError::SolverFailed("invalid solve_eval response".into())),
+        }
     }
+
+    /// Solves only the `n` parameter transformation.
 
     /// Resolves an entire streaming URL by executing cipher transformations.
     ///
