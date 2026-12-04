@@ -23,6 +23,16 @@ impl JsUtilsClient {
                 command: vec!["./cantus-js-utils".into()],
             });
         }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            let sibling = dir.join("cantus-js-utils");
+            if sibling.exists() {
+                return Some(Self {
+                    command: vec![sibling.to_string_lossy().to_string()],
+                });
+            }
+        }
         None
     }
 

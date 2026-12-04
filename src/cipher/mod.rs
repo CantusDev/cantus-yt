@@ -191,8 +191,6 @@ impl CipherManager {
         })
     }
 
-    /// Solves only the `n` parameter transformation.
-
     /// Solves the n-parameter challenge using AST / EJS solver.
     ///
     /// Matches required interface:
@@ -251,8 +249,6 @@ impl CipherManager {
             _ => Err(CipherError::SolverFailed("invalid solve_eval response".into())),
         }
     }
-
-    /// Solves only the `n` parameter transformation.
 
     /// Resolves an entire streaming URL by executing cipher transformations.
     ///

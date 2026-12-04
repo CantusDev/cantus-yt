@@ -473,7 +473,7 @@ mod tests {
 
     #[test]
     fn test_extract_player_url_from_iframe_api() {
-        let sample = r#"var ytUrl = 'https:\/\/www.youtube.com\/s\/player\/abcd1234\/www-widgetapi.vflset\/www-widgetapi.js';"#;
+        let sample = r"var ytUrl = 'https:\/\/www.youtube.com\/s\/player\/abcd1234\/www-widgetapi.vflset\/www-widgetapi.js';";
         assert_eq!(
             extract_player_url_from_iframe_api(sample).as_deref(),
             Some("https://www.youtube.com/s/player/abcd1234/player_ias.vflset/en_US/base.js")
@@ -492,11 +492,11 @@ mod tests {
     #[test]
     fn test_parse_sts_timestamp() {
         assert_eq!(
-            parse_sts_timestamp(r#"var a={signatureTimestamp:20760};"#).as_deref(),
+            parse_sts_timestamp(r"var a={signatureTimestamp:20760};").as_deref(),
             Some("20760")
         );
         assert_eq!(
-            parse_sts_timestamp(r#"sts: 19800,"#).as_deref(),
+            parse_sts_timestamp(r"sts: 19800,").as_deref(),
             Some("19800")
         );
         assert_eq!(parse_sts_timestamp("no timestamp here"), None);

@@ -104,10 +104,10 @@ mod tests {
 
     #[test]
     fn test_parse_sts_timestamp() {
-        let script1 = r#"var a = { signatureTimestamp: 20745 };"#;
+        let script1 = r"var a = { signatureTimestamp: 20745 };";
         assert_eq!(parse_sts_timestamp(script1).unwrap(), "20745");
 
-        let script2 = r#"sts: 19800,"#;
+        let script2 = r"sts: 19800,";
         assert_eq!(parse_sts_timestamp(script2).unwrap(), "19800");
 
         let invalid = r#"var desc = "no timestamp here";"#;
