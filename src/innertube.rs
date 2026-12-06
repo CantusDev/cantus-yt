@@ -257,7 +257,7 @@ pub async fn fetch_player(
             };
             if let Ok(res) = generate_remote_po_token(http, rp, binding).await {
                 po_token = Some(res.po_token);
-                if client_name != "MUSIC" {
+                if client_name != "MUSIC" && res.content_binding != video_id {
                     visitor_data = Some(res.content_binding);
                 }
             }
@@ -277,7 +277,7 @@ pub async fn fetch_player(
         dynamic_web_ver.as_deref(),
     );
 
-    let use_embed_workaround = spec.is_embedded || !spec.supports_oauth;
+    let use_embed_workaround = spec.is_embedded;
     if use_embed_workaround && let Some(obj) = client_obj.as_object_mut() {
         obj.insert("clientScreen".into(), Value::String("EMBED".into()));
     }
@@ -347,7 +347,7 @@ pub async fn fetch_player(
     };
 
     let mut req = http
-        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .post("https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false")
         .header(reqwest::header::USER_AGENT, spec.user_agent)
         .header("X-YouTube-Client-Name", spec.client_name_id)
         .header("X-YouTube-Client-Version", client_version_hdr);
