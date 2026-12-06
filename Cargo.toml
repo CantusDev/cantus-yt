@@ -2,6 +2,8 @@
 name = "cantus-yt"
 version = "0.1.0"
 edition = "2024"
+license = "AGPL-3.0"
+authors = ["iaMJ <kiyomi@mja.moe>"]
 
 [dependencies]
 regex = "1.11"
