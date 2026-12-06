@@ -33,7 +33,7 @@ struct RpcResponse {
 async fn main() {
     let mut cfg = YtConfig::default();
     let http = reqwest::Client::new();
-    let state = YtState::default();
+    let state = std::sync::Arc::new(YtState::default());
     let cipher = CipherManager::new().expect("failed to initialize CipherManager");
 
     let stdin = tokio::io::stdin();
@@ -62,6 +62,16 @@ async fn main() {
                     && let Ok(parsed) = serde_json::from_value::<YtConfig>(c.clone())
                 {
                     cfg = parsed;
+                }
+                if cfg.oauth.enabled
+                    && cfg.oauth.refresh_token.is_empty()
+                    && !cfg.oauth.skip_initialization
+                {
+                    let st = std::sync::Arc::clone(&state);
+                    let cl = http.clone();
+                    tokio::spawn(async move {
+                        st.init_oauth_device_flow(&cl).await;
+                    });
                 }
                 RpcResponse {
                     result: Some(json!({

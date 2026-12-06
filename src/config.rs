@@ -26,7 +26,9 @@ impl Default for ClientOptions {
 #[serde(default, rename_all = "camelCase")]
 pub struct OAuthConfig {
     pub enabled: bool,
+    #[serde(alias = "refresh_token")]
     pub refresh_token: String,
+    #[serde(alias = "skip_initialization")]
     pub skip_initialization: bool,
 }
 
@@ -35,13 +37,19 @@ pub struct OAuthConfig {
 pub struct YtConfig {
     pub enabled: bool,
     pub debug: bool,
+    #[serde(alias = "allow_search")]
     pub allow_search: bool,
+    #[serde(alias = "allow_direct_video_ids")]
     pub allow_direct_video_ids: bool,
+    #[serde(alias = "allow_direct_playlist_ids")]
     pub allow_direct_playlist_ids: bool,
     pub clients: Vec<String>,
     pub oauth: OAuthConfig,
+    #[serde(alias = "remote_cipher")]
     pub remote_cipher: Option<RemoteCipherConfig>,
+    #[serde(alias = "remote_pot")]
     pub remote_pot: Option<RemotePoTokenConfig>,
+    #[serde(alias = "client_options")]
     pub client_options: HashMap<String, ClientOptions>,
 }
 
@@ -93,7 +101,7 @@ impl YtConfig {
     }
 
     pub const fn oauth_refresh_token(&self) -> Option<&str> {
-        if self.oauth.enabled && !self.oauth.refresh_token.is_empty() {
+        if self.oauth.enabled {
             Some(self.oauth.refresh_token.as_str())
         } else {
             None

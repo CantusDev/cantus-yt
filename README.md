@@ -12,8 +12,8 @@ For local YouTube player cipher solving, **[CantusDev/cantus-js-utils](https://g
 
 If you do not want to run `cantus-js-utils` locally, configure remote cipher and PoToken servers in `cantus.toml` under `[plugins."cantus-yt"]`:
 
-- **Remote Cipher:** [kikkia/yt-cipher](https://github.com/kikkia/yt-cipher) (`remote_cipher`) or **LavaTools**
-- **Remote PoToken:** [ashton045/webpo-generator](https://github.com/ashton045/webpo-generator) (`remote_pot`) or **LavaTools**
+- **Remote Cipher:** [kikkia/yt-cipher](https://github.com/kikkia/yt-cipher) (`remoteCipher`) or **LavaTools**
+- **Remote PoToken:** [ashton045/webpo-generator](https://github.com/ashton045/webpo-generator) (`remotePot`) or **LavaTools**
 
 ## Configuration (`cantus.toml`)
 
@@ -34,13 +34,18 @@ soundcloud = true
 bandcamp = true
 
 [plugins."cantus-yt"]
-clients = ["MUSIC", "TV", "WEB", "IOS"]
+clients = ["MUSIC", "ANDROID_VR", "VISIONOS", "IOS", "TVHTML5_SIMPLY", "TV_SAMSUNG", "WEBEMBEDDED", "TV"]
 
-[plugins."cantus-yt".remote_cipher]
+[plugins."cantus-yt".oauth]
+enabled = false
+refreshToken = ""
+skipInitialization = false
+
+[plugins."cantus-yt".remoteCipher]
 url = "https://your-cipher-server.example.com"
 password = "your-password"
 
-[plugins."cantus-yt".remote_pot]
+[plugins."cantus-yt".remotePot]
 url = "https://your-pot-server.example.com"
 pass = "your-password"
 ```

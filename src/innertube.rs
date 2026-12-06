@@ -18,6 +18,7 @@ pub struct YtState {
     sts: RwLock<Option<(String, Instant)>>,
     web_version: RwLock<Option<(String, Instant)>>,
     oauth_token: RwLock<Option<(String, Instant)>>,
+    generated_refresh_token: RwLock<Option<String>>,
 }
 
 impl YtState {
@@ -124,9 +125,6 @@ impl YtState {
         http: &reqwest::Client,
         refresh_token: &str,
     ) -> Option<String> {
-        if refresh_token.is_empty() {
-            return None;
-        }
         {
             let guard = self.oauth_token.read().await;
             if let Some((tok, expires_at)) = guard.as_ref()
@@ -136,10 +134,16 @@ impl YtState {
             }
         }
 
+        let effective_rt = if refresh_token.is_empty() {
+            self.generated_refresh_token.read().await.clone()?
+        } else {
+            refresh_token.to_string()
+        };
+
         let body = json!({
             "client_id": OAUTH_CLIENT_ID,
             "client_secret": OAUTH_CLIENT_SECRET,
-            "refresh_token": refresh_token,
+            "refresh_token": effective_rt,
             "grant_type": "refresh_token"
         });
 
@@ -165,6 +169,81 @@ impl YtState {
         let mut guard = self.oauth_token.write().await;
         *guard = Some((access_token.clone(), refresh_at));
         Some(access_token)
+    }
+
+    pub async fn init_oauth_device_flow(&self, http: &reqwest::Client) {
+        let Ok(resp) = http
+            .post("https://www.youtube.com/o/oauth2/device/code")
+            .json(&json!({
+                "client_id": OAUTH_CLIENT_ID,
+                "scope": "http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content"
+            }))
+            .send()
+            .await
+        else {
+            eprintln!("[cantus-yt] OAUTH: failed to request device code");
+            return;
+        };
+        let Ok(val) = resp.json::<Value>().await else {
+            eprintln!("[cantus-yt] OAUTH: invalid device code response");
+            return;
+        };
+        let Some(device_code) = val.get("device_code").and_then(Value::as_str) else {
+            eprintln!("[cantus-yt] OAUTH: missing device_code: {val}");
+            return;
+        };
+        let user_code = val.get("user_code").and_then(Value::as_str).unwrap_or("");
+        let verify_url = val
+            .get("verification_url")
+            .and_then(Value::as_str)
+            .unwrap_or("https://www.google.com/device");
+        let interval = val.get("interval").and_then(Value::as_u64).unwrap_or(5).max(5);
+        let expires_in = val
+            .get("expires_in")
+            .and_then(Value::as_u64)
+            .unwrap_or(1800);
+
+        eprintln!(
+            "[cantus-yt] OAUTH INTEGRATION: To give cantus-yt access to your account, go to {verify_url} and enter code {user_code}"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(expires_in);
+        while Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_secs(interval)).await;
+            let Ok(poll) = http
+                .post("https://www.youtube.com/o/oauth2/token")
+                .json(&json!({
+                    "client_id": OAUTH_CLIENT_ID,
+                    "client_secret": OAUTH_CLIENT_SECRET,
+                    "code": device_code,
+                    "grant_type": "http://oauth.net/grant_type/device/1.0"
+                }))
+                .send()
+                .await
+            else {
+                continue;
+            };
+            let Ok(tok) = poll.json::<Value>().await else {
+                continue;
+            };
+            if let Some(access_token) = tok.get("access_token").and_then(Value::as_str)
+                && let Some(rt) = tok.get("refresh_token").and_then(Value::as_str)
+            {
+                let exp = tok.get("expires_in").and_then(Value::as_u64).unwrap_or(3600);
+                let refresh_at = Instant::now() + Duration::from_secs(exp.saturating_sub(60));
+                *self.oauth_token.write().await = Some((access_token.to_string(), refresh_at));
+                *self.generated_refresh_token.write().await = Some(rt.to_string());
+                eprintln!(
+                    "[cantus-yt] OAUTH INTEGRATION: Token retrieved successfully. Store your refreshToken in cantus.toml: {rt}"
+                );
+                return;
+            }
+            let err = tok.get("error").and_then(Value::as_str).unwrap_or("");
+            if err != "authorization_pending" && err != "slow_down" && !err.is_empty() {
+                eprintln!("[cantus-yt] OAUTH INTEGRATION failed: {err}");
+                return;
+            }
+        }
     }
 }
 
