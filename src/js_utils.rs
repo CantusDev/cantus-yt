@@ -9,8 +9,26 @@ pub struct JsUtilsClient {
     command: Vec<String>,
 }
 
+fn find_in_dir(dir: &Path) -> Option<String> {
+    let exact = dir.join("cantus-js-utils");
+    if exact.is_file() {
+        return Some(exact.to_string_lossy().to_string());
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && let Some(name) = path.file_name().and_then(|n| n.to_str())
+            && name.starts_with("cantus-js-utils")
+        {
+            return Some(path.to_string_lossy().to_string());
+        }
+    }
+    None
+}
+
 impl JsUtilsClient {
-    /// Resolves the sidecar command from `CANTUS_JS_UTILS_CMD` or `./cantus-js-utils`.
+    /// Resolves the sidecar command from `CANTUS_JS_UTILS_CMD` or `cantus-js-utils*`.
     pub fn discover() -> Option<Self> {
         if let Ok(raw) = std::env::var("CANTUS_JS_UTILS_CMD") {
             let parts: Vec<String> = raw.split_whitespace().map(str::to_string).collect();
@@ -18,20 +36,20 @@ impl JsUtilsClient {
                 return Some(Self { command: parts });
             }
         }
-        if Path::new("./cantus-js-utils").exists() {
-            return Some(Self {
-                command: vec!["./cantus-js-utils".into()],
-            });
+        for dir in [Path::new("."), Path::new("./plugins")] {
+            if let Some(found) = find_in_dir(dir) {
+                return Some(Self {
+                    command: vec![found],
+                });
+            }
         }
         if let Ok(exe) = std::env::current_exe()
             && let Some(dir) = exe.parent()
+            && let Some(found) = find_in_dir(dir)
         {
-            let sibling = dir.join("cantus-js-utils");
-            if sibling.exists() {
-                return Some(Self {
-                    command: vec![sibling.to_string_lossy().to_string()],
-                });
-            }
+            return Some(Self {
+                command: vec![found],
+            });
         }
         None
     }
