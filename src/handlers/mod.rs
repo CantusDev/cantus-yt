@@ -75,57 +75,66 @@ pub async fn handle_load_item(
             return Ok(json!({ "loadType": "empty", "data": {} }));
         }
         let is_music = identifier.starts_with("ytmsearch:");
-        let client_name = if is_music {
-            "MUSIC"
+        let search_clients: Vec<&str> = if is_music {
+            vec!["MUSIC"]
         } else {
-            cfg.clients
+            let mut list: Vec<&str> = cfg
+                .clients
                 .iter()
-                .find(|c| cfg.client_allows_search(c) && get_client_spec(c).supports_search)
-                .map_or("WEB", String::as_str)
+                .filter(|c| cfg.client_allows_search(c) && get_client_spec(c).supports_search)
+                .map(String::as_str)
+                .collect();
+            if list.is_empty() {
+                list.push("WEB");
+            }
+            list
         };
-        let spec = get_client_spec(client_name);
         let visitor_data = state.get_visitor_data(http).await;
-        let mut body = json!({
-            "context": { "client": build_client_context(client_name, spec, visitor_data.as_deref(), None) },
-            "query": query
-        });
-        if is_music && let Some(obj) = body.as_object_mut() {
-            obj.insert("params".into(), Value::String(MUSIC_SEARCH_PARAMS.into()));
-        }
-        let search_url = if is_music {
-            "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
-        } else {
-            "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
-        };
-        let mut req = http
-            .post(search_url)
-            .header(reqwest::header::USER_AGENT, spec.user_agent);
-        if let Some(vd) = &visitor_data {
-            req = req.header("X-Goog-Visitor-Id", vd.as_str());
-        }
-        if is_music {
-            req = req.header(reqwest::header::REFERER, "https://music.youtube.com/");
-        }
-        let resp: Value = req
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .json()
-            .await
-            .map_err(|e| e.to_string())?;
+        for client_name in search_clients {
+            let spec = get_client_spec(client_name);
+            let mut body = json!({
+                "context": { "client": build_client_context(client_name, spec, visitor_data.as_deref(), None) },
+                "query": query
+            });
+            if is_music && let Some(obj) = body.as_object_mut() {
+                obj.insert("params".into(), Value::String(MUSIC_SEARCH_PARAMS.into()));
+            }
+            let search_url = if is_music {
+                "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+            } else {
+                "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
+            };
+            let mut req = http
+                .post(search_url)
+                .header(reqwest::header::USER_AGENT, spec.user_agent);
+            if let Some(vd) = &visitor_data {
+                req = req.header("X-Goog-Visitor-Id", vd.as_str());
+            }
+            if is_music {
+                req = req.header(reqwest::header::REFERER, "https://music.youtube.com/");
+            }
+            let Ok(resp) = req.json(&body).send().await else {
+                continue;
+            };
+            let Ok(resp) = resp.json::<Value>().await else {
+                continue;
+            };
 
-        let mut tracks = Vec::new();
-        if is_music {
-            collect_music_renderers(&resp, &mut tracks);
+            let mut tracks = Vec::new();
+            if is_music {
+                collect_music_renderers(&resp, &mut tracks);
+            }
+            if tracks.is_empty() {
+                collect_video_renderers(&resp, &mut tracks);
+            }
+            if !tracks.is_empty() {
+                return Ok(json!({ "loadType": "search", "data": tracks }));
+            }
+            if cfg.debug {
+                eprintln!("[cantus-yt] search client={client_name} query={query} returned 0 tracks");
+            }
         }
-        if tracks.is_empty() {
-            collect_video_renderers(&resp, &mut tracks);
-        }
-        if tracks.is_empty() {
-            return Ok(json!({ "loadType": "empty", "data": {} }));
-        }
-        return Ok(json!({ "loadType": "search", "data": tracks }));
+        return Ok(json!({ "loadType": "empty", "data": {} }));
     }
 
     if cfg.allow_direct_playlist_ids
