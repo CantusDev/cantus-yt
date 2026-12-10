@@ -364,8 +364,23 @@ pub async fn handle_open_stream(
             }
         }
     }
+    let joined = failures.join("; ");
+    let bot_check = failures.iter().any(|f| {
+        let l = f.to_lowercase();
+        l.contains("sign in to confirm") || l.contains("not a bot") || l.contains("login_required")
+    });
+    let all_403 = !failures.is_empty() && failures.iter().all(|f| f.contains("403"));
+    if bot_check {
+        return Err(format!(
+            "YouTube blocked this server IP for {video_id} (bot check / login required). Use a clean residential egress IP or proxy, and verify YouTube OAuth/poToken config. Clients tried: {joined}"
+        ));
+    }
+    if all_403 {
+        return Err(format!(
+            "YouTube returned 403 for all clients on {video_id} (likely IP/rate block). Use a different egress IP or proxy. Clients tried: {joined}"
+        ));
+    }
     Err(format!(
-        "no playable audio stream found for {video_id}: {}",
-        failures.join("; ")
+        "No playable YouTube stream found for {video_id}. Clients tried: {joined}"
     ))
 }
