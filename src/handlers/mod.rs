@@ -12,6 +12,7 @@ use parser::{
 };
 use serde_json::{Value, json};
 
+const SEARCH_PARAMS: &str = "EgIQAfABAQ==";
 const MUSIC_SEARCH_PARAMS: &str = "Eg-KAQwIARAAGAAgACgAMABqChADEAQQCRAFEAo=";
 
 pub fn extract_video_id(input: &str) -> Option<String> {
@@ -75,29 +76,35 @@ pub async fn handle_load_item(
             return Ok(json!({ "loadType": "empty", "data": {} }));
         }
         let is_music = identifier.starts_with("ytmsearch:");
-        let search_clients: Vec<&str> = if is_music {
-            vec!["MUSIC"]
+        let search_clients: Vec<String> = if is_music {
+            vec!["MUSIC".to_string()]
         } else {
-            let mut list: Vec<&str> = cfg
+            let mut list: Vec<String> = cfg
                 .clients
                 .iter()
                 .filter(|c| cfg.client_allows_search(c) && get_client_spec(c).supports_search)
-                .map(String::as_str)
+                .cloned()
                 .collect();
+            for fallback in ["WEB", "MWEB", "ANDROID", "ANDROID_MUSIC", "WEB_SAFARI"] {
+                if !list.iter().any(|c| c == fallback) {
+                    list.push(fallback.to_string());
+                }
+            }
             if list.is_empty() {
-                list.push("WEB");
+                list.push("WEB".to_string());
             }
             list
         };
         let visitor_data = state.get_visitor_data(http).await;
         for client_name in search_clients {
-            let spec = get_client_spec(client_name);
+            let spec = get_client_spec(&client_name);
             let mut body = json!({
-                "context": { "client": build_client_context(client_name, spec, visitor_data.as_deref(), None) },
+                "context": { "client": build_client_context(&client_name, spec, visitor_data.as_deref(), None) },
                 "query": query
             });
-            if is_music && let Some(obj) = body.as_object_mut() {
-                obj.insert("params".into(), Value::String(MUSIC_SEARCH_PARAMS.into()));
+            if let Some(obj) = body.as_object_mut() {
+                let params = if is_music { MUSIC_SEARCH_PARAMS } else { SEARCH_PARAMS };
+                obj.insert("params".into(), Value::String(params.into()));
             }
             let search_url = if is_music {
                 "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
