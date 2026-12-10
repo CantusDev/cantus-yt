@@ -155,6 +155,7 @@ impl YtState {
             .ok()?;
 
         if !resp.status().is_success() {
+            eprintln!("[cantus-yt] oauth refresh failed: HTTP {}", resp.status());
             return None;
         }
 
@@ -373,9 +374,13 @@ pub async fn fetch_player(
         "context": context,
         "videoId": video_id,
         "racyCheckOk": true,
-        "contentCheckOk": true,
-        "params": spec.player_params
+        "contentCheckOk": true
     });
+    if !spec.player_params.is_empty()
+        && let Some(obj) = body.as_object_mut()
+    {
+        obj.insert("params".into(), Value::String(spec.player_params.to_string()));
+    }
 
     if let Some(pot) = po_token
         && let Some(obj) = body.as_object_mut()
