@@ -18,7 +18,10 @@ async fn probe_stream_url(
             .header("Origin", "https://www.youtube.com")
             .header("Referer", "https://www.youtube.com/");
     }
-    let resp = req.send().await.map_err(|e| format!("request error: {e}"))?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("request error: {e}"))?;
     let status = resp.status();
     if status.is_success() {
         Ok(())
@@ -91,7 +94,7 @@ pub async fn handle_open_stream(
             continue;
         }
         let spec = get_client_spec(client_name);
-        let json_val = match fetch_player(
+        let (json_val, po_token) = match fetch_player(
             http,
             state,
             client_name,
@@ -106,7 +109,9 @@ pub async fn handle_open_stream(
             Err(e) => {
                 failures.push(format!("{client_name}: fetch_player={e}"));
                 if cfg.debug {
-                    eprintln!("[cantus-yt] open_stream client={client_name} video={video_id} fetch_player_err={e}");
+                    eprintln!(
+                        "[cantus-yt] open_stream client={client_name} video={video_id} fetch_player_err={e}"
+                    );
                 }
                 continue;
             }
@@ -144,10 +149,19 @@ pub async fn handle_open_stream(
             match probe_hls_url(http, hls_url, spec).await {
                 Ok(()) => {
                     let mut headers = serde_json::Map::new();
-                    headers.insert("User-Agent".into(), Value::String(spec.user_agent.to_string()));
+                    headers.insert(
+                        "User-Agent".into(),
+                        Value::String(spec.user_agent.to_string()),
+                    );
                     if spec.is_web_origin {
-                        headers.insert("Origin".into(), Value::String("https://www.youtube.com".into()));
-                        headers.insert("Referer".into(), Value::String("https://www.youtube.com/".into()));
+                        headers.insert(
+                            "Origin".into(),
+                            Value::String("https://www.youtube.com".into()),
+                        );
+                        headers.insert(
+                            "Referer".into(),
+                            Value::String("https://www.youtube.com/".into()),
+                        );
                     }
                     return Ok(json!({
                         "url": hls_url,
@@ -170,8 +184,8 @@ pub async fn handle_open_stream(
             sig_key: Option<String>,
             ext: String,
         }
+        let mut best_webm: Option<StreamCandidate> = None;
         let mut best_mp4: Option<StreamCandidate> = None;
-        let mut best_other: Option<StreamCandidate> = None;
         for path in ["/streamingData/adaptiveFormats", "/streamingData/formats"] {
             let Some(formats) = json_val.pointer(path).and_then(|v| v.as_array()) else {
                 continue;
@@ -200,10 +214,17 @@ pub async fn handle_open_stream(
                     } else {
                         continue;
                     };
-                let bitrate = f.get("bitrate").and_then(serde_json::Value::as_u64).unwrap_or(0);
-                let is_mp4 = mime.contains("mp4");
-                let ext = if mime.contains("webm") { "mkv" } else { "mp4" };
-                let target = if is_mp4 { &mut best_mp4 } else { &mut best_other };
+                let bitrate = f
+                    .get("bitrate")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                let is_webm = mime.contains("webm");
+                let ext = if is_webm { "webm" } else { "mp4" };
+                let target = if is_webm {
+                    &mut best_webm
+                } else {
+                    &mut best_mp4
+                };
                 if target.as_ref().is_none_or(|c| bitrate > c.bitrate) {
                     *target = Some(StreamCandidate {
                         bitrate,
@@ -214,7 +235,7 @@ pub async fn handle_open_stream(
                     });
                 }
             }
-            if best_mp4.is_some() || best_other.is_some() {
+            if best_webm.is_some() || best_mp4.is_some() {
                 break;
             }
         }
@@ -224,13 +245,16 @@ pub async fn handle_open_stream(
             sig_key,
             ext,
             ..
-        }) = best_mp4.or(best_other)
+        }) = best_webm.or(best_mp4)
         else {
             failures.push(format!("{client_name}: no audio formats"));
             continue;
         };
         let url = if spec.require_player_script || enc_sig.is_some() {
-            match cipher.get_or_resolve_player_url("https://www.youtube.com").await {
+            match cipher
+                .get_or_resolve_player_url("https://www.youtube.com")
+                .await
+            {
                 Ok(player_url) => {
                     let remote_res = if let Some(rc) =
                         cfg.remote_cipher.as_ref().filter(|c| c.is_configured())
@@ -248,7 +272,9 @@ pub async fn handle_open_stream(
                             Ok(u) => Some(u),
                             Err(e) => {
                                 if cfg.debug {
-                                    eprintln!("[cantus-yt] remoteCipher client={client_name} err={e}, falling back to local QuickJS");
+                                    eprintln!(
+                                        "[cantus-yt] remoteCipher client={client_name} err={e}, falling back to local QuickJS"
+                                    );
                                 }
                                 None
                             }
@@ -265,7 +291,9 @@ pub async fn handle_open_stream(
                             Ok(u) => u,
                             Err(e) => {
                                 if cfg.debug {
-                                    eprintln!("[cantus-yt] local QuickJS cipher client={client_name} err={e}");
+                                    eprintln!(
+                                        "[cantus-yt] local QuickJS cipher client={client_name} err={e}"
+                                    );
                                 }
                                 raw_url
                             }
@@ -282,19 +310,46 @@ pub async fn handle_open_stream(
         } else {
             raw_url
         };
-        match probe_stream_url(http, &url, spec).await {
+        let playback_url = if spec.is_web_origin {
+            po_token.as_deref().map_or_else(
+                || url.clone(),
+                |pot| {
+                    url::Url::parse(&url).map_or_else(
+                        |_| url.clone(),
+                        |mut u| {
+                            u.query_pairs_mut().append_pair("pot", pot);
+                            u.to_string()
+                        },
+                    )
+                },
+            )
+        } else {
+            url.clone()
+        };
+        match probe_stream_url(http, &playback_url, spec).await {
             Ok(()) => {
                 if cfg.debug {
-                    eprintln!("[cantus-yt] open_stream selected client={client_name} video={video_id} ext={ext}");
+                    eprintln!(
+                        "[cantus-yt] open_stream selected client={client_name} video={video_id} ext={ext}"
+                    );
                 }
                 let mut headers = serde_json::Map::new();
-                headers.insert("User-Agent".into(), Value::String(spec.user_agent.to_string()));
+                headers.insert(
+                    "User-Agent".into(),
+                    Value::String(spec.user_agent.to_string()),
+                );
                 if spec.is_web_origin {
-                    headers.insert("Origin".into(), Value::String("https://www.youtube.com".into()));
-                    headers.insert("Referer".into(), Value::String("https://www.youtube.com/".into()));
+                    headers.insert(
+                        "Origin".into(),
+                        Value::String("https://www.youtube.com".into()),
+                    );
+                    headers.insert(
+                        "Referer".into(),
+                        Value::String("https://www.youtube.com/".into()),
+                    );
                 }
                 return Ok(json!({
-                    "url": url,
+                    "url": playback_url,
                     "hint_ext": ext,
                     "headers": Value::Object(headers)
                 }));

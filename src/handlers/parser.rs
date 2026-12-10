@@ -55,14 +55,17 @@ pub(super) fn collect_music_renderers(val: &Value, out: &mut Vec<Value>) {
         Value::Object(map) => {
             if let Some(mr) = map.get("musicResponsiveListItemRenderer")
                 && let Some(cols) = mr.get("flexColumns").and_then(|v| v.as_array())
-                && let Some(meta) = cols
-                    .first()
-                    .and_then(|c| c.pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs/0"))
+                && let Some(meta) = cols.first().and_then(|c| {
+                    c.pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs/0")
+                })
                 && let Some(vid) = meta
                     .pointer("/navigationEndpoint/watchEndpoint/videoId")
                     .and_then(|v| v.as_str())
             {
-                let title = meta.get("text").and_then(|v| v.as_str()).unwrap_or("Unknown");
+                let title = meta
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Unknown");
                 let runs = cols
                     .get(1)
                     .and_then(|c| c.pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs"))
@@ -84,7 +87,9 @@ pub(super) fn collect_music_renderers(val: &Value, out: &mut Vec<Value>) {
                     .and_then(|a| a.last())
                     .and_then(|t| t.get("url"))
                     .and_then(|v| v.as_str());
-                out.push(build_track_json(vid, title, author, length_ms, false, artwork));
+                out.push(build_track_json(
+                    vid, title, author, length_ms, false, artwork,
+                ));
             }
             for v in map.values() {
                 collect_music_renderers(v, out);

@@ -5,8 +5,8 @@ pub mod url_solver;
 
 pub use player::{normalize_player_url, parse_sts_timestamp};
 pub use types::{CipherError, SolveResult};
-pub use url_solver::parse_signature_cipher;
 use url_solver::assemble_stream_url;
+pub use url_solver::parse_signature_cipher;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -124,7 +124,9 @@ impl CipherManager {
             || trimmed.starts_with("/s/player/")
             || trimmed.starts_with("//")
         {
-            if let Ok(p) = self.get_player(trimmed).await { Ok(p) } else {
+            if let Ok(p) = self.get_player(trimmed).await {
+                Ok(p)
+            } else {
                 // Fall back to dynamic active player discovery
                 let dynamic_url = self
                     .get_or_resolve_player_url("https://www.youtube.com")
@@ -168,7 +170,8 @@ impl CipherManager {
         let player_code = self.resolve_player_code(player_script_or_url).await?;
         let js = crate::js_utils::JsUtilsClient::discover().ok_or_else(|| {
             CipherError::SolverFailed(
-                "cantus-js-utils not found (set CANTUS_JS_UTILS_CMD or configure remote_cipher)".into(),
+                "cantus-js-utils not found (set CANTUS_JS_UTILS_CMD or configure remote_cipher)"
+                    .into(),
             )
         })?;
         let res = js
@@ -229,7 +232,8 @@ impl CipherManager {
         let player_code = self.resolve_player_code(player_script_or_url).await?;
         let js = crate::js_utils::JsUtilsClient::discover().ok_or_else(|| {
             CipherError::SolverFailed(
-                "cantus-js-utils not found (set CANTUS_JS_UTILS_CMD or configure remote_cipher)".into(),
+                "cantus-js-utils not found (set CANTUS_JS_UTILS_CMD or configure remote_cipher)"
+                    .into(),
             )
         })?;
         let res = js
@@ -246,7 +250,9 @@ impl CipherManager {
             .map_err(CipherError::SolverFailed)?;
         match res {
             serde_json::Value::String(u) => Ok(u),
-            _ => Err(CipherError::SolverFailed("invalid solve_eval response".into())),
+            _ => Err(CipherError::SolverFailed(
+                "invalid solve_eval response".into(),
+            )),
         }
     }
 

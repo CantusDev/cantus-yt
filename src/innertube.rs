@@ -198,7 +198,11 @@ impl YtState {
             .get("verification_url")
             .and_then(Value::as_str)
             .unwrap_or("https://www.google.com/device");
-        let interval = val.get("interval").and_then(Value::as_u64).unwrap_or(5).max(5);
+        let interval = val
+            .get("interval")
+            .and_then(Value::as_u64)
+            .unwrap_or(5)
+            .max(5);
         let expires_in = val
             .get("expires_in")
             .and_then(Value::as_u64)
@@ -230,7 +234,10 @@ impl YtState {
             if let Some(access_token) = tok.get("access_token").and_then(Value::as_str)
                 && let Some(rt) = tok.get("refresh_token").and_then(Value::as_str)
             {
-                let exp = tok.get("expires_in").and_then(Value::as_u64).unwrap_or(3600);
+                let exp = tok
+                    .get("expires_in")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(3600);
                 let refresh_at = Instant::now() + Duration::from_secs(exp.saturating_sub(60));
                 *self.oauth_token.write().await = Some((access_token.to_string(), refresh_at));
                 *self.generated_refresh_token.write().await = Some(rt.to_string());
@@ -319,7 +326,7 @@ pub async fn fetch_player(
     oauth_refresh_token: Option<&str>,
     remote_cipher: Option<&RemoteCipherConfig>,
     remote_pot: Option<&RemotePoTokenConfig>,
-) -> Result<Value, String> {
+) -> Result<(Value, Option<String>), String> {
     let spec = get_client_spec(client_name);
     let mut visitor_data = state.get_visitor_data(http).await;
     let mut po_token: Option<String> = None;
@@ -379,10 +386,13 @@ pub async fn fetch_player(
     if !spec.player_params.is_empty()
         && let Some(obj) = body.as_object_mut()
     {
-        obj.insert("params".into(), Value::String(spec.player_params.to_string()));
+        obj.insert(
+            "params".into(),
+            Value::String(spec.player_params.to_string()),
+        );
     }
 
-    if let Some(pot) = po_token
+    if let Some(pot) = po_token.as_deref()
         && let Some(obj) = body.as_object_mut()
     {
         obj.insert(
@@ -394,7 +404,10 @@ pub async fn fetch_player(
     if client_name == "TVHTML5_SIMPLY"
         && let Some(obj) = body.as_object_mut()
     {
-        obj.insert("attestationRequest".into(), json!({ "omitBotguardData": true }));
+        obj.insert(
+            "attestationRequest".into(),
+            json!({ "omitBotguardData": true }),
+        );
     }
 
     if !spec.supports_oauth
@@ -452,10 +465,14 @@ pub async fn fetch_player(
     }
 
     let resp = req.json(&body).send().await.map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        let snippet: String = body.chars().take(240).collect();
+        return Err(format!("HTTP {status} body={snippet}"));
     }
-    resp.json::<Value>().await.map_err(|e| e.to_string())
+    let json = resp.json::<Value>().await.map_err(|e| e.to_string())?;
+    Ok((json, po_token))
 }
 
 fn context_user_mut(body: &mut Value) -> Option<&mut serde_json::Map<String, Value>> {

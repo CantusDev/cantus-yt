@@ -194,7 +194,10 @@ mod tests {
         };
         assert!(rc.is_configured());
         assert_eq!(rc.effective_user_agent(), "yt-source");
-        assert_eq!(rc.endpoint("resolve_url"), "http://localhost:8001/resolve_url");
+        assert_eq!(
+            rc.endpoint("resolve_url"),
+            "http://localhost:8001/resolve_url"
+        );
 
         let rp = RemotePoTokenConfig {
             url: "http://localhost:4416".into(),

@@ -77,9 +77,7 @@ impl Default for YtConfig {
 
 impl YtConfig {
     pub fn client_allows_search(&self, client: &str) -> bool {
-        self.client_options
-            .get(client)
-            .is_none_or(|o| o.searching)
+        self.client_options.get(client).is_none_or(|o| o.searching)
     }
 
     pub fn client_allows_video(&self, client: &str) -> bool {
@@ -95,9 +93,7 @@ impl YtConfig {
     }
 
     pub fn client_allows_playback(&self, client: &str) -> bool {
-        self.client_options
-            .get(client)
-            .is_none_or(|o| o.playback)
+        self.client_options.get(client).is_none_or(|o| o.playback)
     }
 
     pub const fn oauth_refresh_token(&self) -> Option<&str> {

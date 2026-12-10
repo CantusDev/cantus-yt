@@ -76,7 +76,10 @@ impl JsUtilsClient {
         }))
         .map_err(|e| e.to_string())?;
         line.push('\n');
-        stdin.write_all(line.as_bytes()).await.map_err(|e| e.to_string())?;
+        stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
         stdin.flush().await.map_err(|e| e.to_string())?;
         drop(stdin);
 

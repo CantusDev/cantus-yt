@@ -103,7 +103,11 @@ pub async fn handle_load_item(
                 "query": query
             });
             if let Some(obj) = body.as_object_mut() {
-                let params = if is_music { MUSIC_SEARCH_PARAMS } else { SEARCH_PARAMS };
+                let params = if is_music {
+                    MUSIC_SEARCH_PARAMS
+                } else {
+                    SEARCH_PARAMS
+                };
                 obj.insert("params".into(), Value::String(params.into()));
             }
             let search_url = if is_music {
@@ -138,7 +142,9 @@ pub async fn handle_load_item(
                 return Ok(json!({ "loadType": "search", "data": tracks }));
             }
             if cfg.debug {
-                eprintln!("[cantus-yt] search client={client_name} query={query} returned 0 tracks");
+                eprintln!(
+                    "[cantus-yt] search client={client_name} query={query} returned 0 tracks"
+                );
             }
         }
         return Ok(json!({ "loadType": "empty", "data": {} }));
@@ -274,7 +280,7 @@ pub async fn handle_load_item(
             )
             .await
             {
-                Ok(json_val) => {
+                Ok((json_val, _po_token)) => {
                     let status = json_val
                         .pointer("/playabilityStatus/status")
                         .and_then(|s| s.as_str())
@@ -323,7 +329,9 @@ pub async fn handle_load_item(
                     }
                 }
                 Err(e) if cfg.debug => {
-                    eprintln!("[cantus-yt] load_item client={client_name} video={video_id} err={e}");
+                    eprintln!(
+                        "[cantus-yt] load_item client={client_name} video={video_id} err={e}"
+                    );
                 }
                 Err(_) => {}
             }
