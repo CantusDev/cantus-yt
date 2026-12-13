@@ -2,22 +2,26 @@ use crate::remote::{RemoteCipherConfig, RemotePoTokenConfig};
 use serde::Deserialize;
 use std::collections::HashMap;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct Toggle(pub bool);
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ClientOptions {
-    pub playback: bool,
-    pub playlist_loading: bool,
-    pub video_loading: bool,
-    pub searching: bool,
+    pub playback: Toggle,
+    pub playlist_loading: Toggle,
+    pub video_loading: Toggle,
+    pub searching: Toggle,
 }
 
 impl Default for ClientOptions {
     fn default() -> Self {
         Self {
-            playback: true,
-            playlist_loading: true,
-            video_loading: true,
-            searching: true,
+            playback: Toggle(true),
+            playlist_loading: Toggle(true),
+            video_loading: Toggle(true),
+            searching: Toggle(true),
         }
     }
 }
@@ -35,14 +39,13 @@ pub struct OAuthConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct YtConfig {
-    pub enabled: bool,
-    pub debug: bool,
+    pub enabled: Toggle,
     #[serde(alias = "allow_search")]
-    pub allow_search: bool,
+    pub allow_search: Toggle,
     #[serde(alias = "allow_direct_video_ids")]
-    pub allow_direct_video_ids: bool,
+    pub allow_direct_video_ids: Toggle,
     #[serde(alias = "allow_direct_playlist_ids")]
-    pub allow_direct_playlist_ids: bool,
+    pub allow_direct_playlist_ids: Toggle,
     pub clients: Vec<String>,
     pub oauth: OAuthConfig,
     #[serde(alias = "remote_cipher")]
@@ -56,11 +59,10 @@ pub struct YtConfig {
 impl Default for YtConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
-            debug: false,
-            allow_search: true,
-            allow_direct_video_ids: true,
-            allow_direct_playlist_ids: true,
+            enabled: Toggle(true),
+            allow_search: Toggle(true),
+            allow_direct_video_ids: Toggle(true),
+            allow_direct_playlist_ids: Toggle(true),
             clients: vec![
                 "MUSIC".into(),
                 "ANDROID_VR".into(),
@@ -77,23 +79,25 @@ impl Default for YtConfig {
 
 impl YtConfig {
     pub fn client_allows_search(&self, client: &str) -> bool {
-        self.client_options.get(client).is_none_or(|o| o.searching)
+        self.client_options
+            .get(client)
+            .is_none_or(|o| o.searching.0)
     }
 
     pub fn client_allows_video(&self, client: &str) -> bool {
         self.client_options
             .get(client)
-            .is_none_or(|o| o.video_loading)
+            .is_none_or(|o| o.video_loading.0)
     }
 
     pub fn client_allows_playlist(&self, client: &str) -> bool {
         self.client_options
             .get(client)
-            .is_none_or(|o| o.playlist_loading)
+            .is_none_or(|o| o.playlist_loading.0)
     }
 
     pub fn client_allows_playback(&self, client: &str) -> bool {
-        self.client_options.get(client).is_none_or(|o| o.playback)
+        self.client_options.get(client).is_none_or(|o| o.playback.0)
     }
 
     pub const fn oauth_refresh_token(&self) -> Option<&str> {

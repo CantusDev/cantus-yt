@@ -1,4 +1,4 @@
-use crate::clients::{DEFAULT_EMBED_URL, build_client_context, get_client_spec};
+use crate::clients::{ClientSpec, DEFAULT_EMBED_URL, build_client_context, get_client_spec};
 use crate::remote::{
     RemoteCipherConfig, RemotePoTokenConfig, generate_remote_po_token, get_remote_sts,
 };
@@ -57,8 +57,10 @@ impl YtState {
             .and_then(|v| v.as_str())?
             .to_string();
 
-        let mut guard = self.visitor_data.write().await;
-        *guard = Some((vd.clone(), Instant::now()));
+        {
+            let mut guard = self.visitor_data.write().await;
+            *guard = Some((vd.clone(), Instant::now()));
+        }
         Some(vd)
     }
 
@@ -86,8 +88,10 @@ impl YtState {
             parse_sts_timestamp(&script)?
         };
 
-        let mut guard = self.sts.write().await;
-        *guard = Some((sts.clone(), Instant::now()));
+        {
+            let mut guard = self.sts.write().await;
+            *guard = Some((sts.clone(), Instant::now()));
+        }
         Some(sts)
     }
 
@@ -115,8 +119,10 @@ impl YtState {
             .ok()?;
 
         let ver = extract_web_client_version(&html)?;
-        let mut guard = self.web_version.write().await;
-        *guard = Some((ver.clone(), Instant::now()));
+        {
+            let mut guard = self.web_version.write().await;
+            *guard = Some((ver.clone(), Instant::now()));
+        }
         Some(ver)
     }
 
@@ -155,7 +161,10 @@ impl YtState {
             .ok()?;
 
         if !resp.status().is_success() {
-            eprintln!("[cantus-yt] oauth refresh failed: HTTP {}", resp.status());
+            eprintln!(
+                "WARN cantus-yt: oauth refresh failed: HTTP {}",
+                resp.status()
+            );
             return None;
         }
 
@@ -167,8 +176,10 @@ impl YtState {
             .unwrap_or(3600);
         let refresh_at = Instant::now() + Duration::from_secs(expires_in.saturating_sub(60));
 
-        let mut guard = self.oauth_token.write().await;
-        *guard = Some((access_token.clone(), refresh_at));
+        {
+            let mut guard = self.oauth_token.write().await;
+            *guard = Some((access_token.clone(), refresh_at));
+        }
         Some(access_token)
     }
 
@@ -182,15 +193,15 @@ impl YtState {
             .send()
             .await
         else {
-            eprintln!("[cantus-yt] OAUTH: failed to request device code");
+            eprintln!("ERROR cantus-yt: OAUTH: failed to request device code");
             return;
         };
         let Ok(val) = resp.json::<Value>().await else {
-            eprintln!("[cantus-yt] OAUTH: invalid device code response");
+            eprintln!("ERROR cantus-yt: OAUTH: invalid device code response");
             return;
         };
         let Some(device_code) = val.get("device_code").and_then(Value::as_str) else {
-            eprintln!("[cantus-yt] OAUTH: missing device_code: {val}");
+            eprintln!("ERROR cantus-yt: OAUTH: missing device_code: {val}");
             return;
         };
         let user_code = val.get("user_code").and_then(Value::as_str).unwrap_or("");
@@ -209,7 +220,7 @@ impl YtState {
             .unwrap_or(1800);
 
         eprintln!(
-            "[cantus-yt] OAUTH INTEGRATION: To give cantus-yt access to your account, go to {verify_url} and enter code {user_code}"
+            "INFO cantus-yt: OAUTH INTEGRATION: To give cantus-yt access to your account, go to {verify_url} and enter code {user_code}"
         );
 
         let deadline = Instant::now() + Duration::from_secs(expires_in);
@@ -242,13 +253,13 @@ impl YtState {
                 *self.oauth_token.write().await = Some((access_token.to_string(), refresh_at));
                 *self.generated_refresh_token.write().await = Some(rt.to_string());
                 eprintln!(
-                    "[cantus-yt] OAUTH INTEGRATION: Token retrieved successfully. Store your refreshToken in cantus.toml: {rt}"
+                    "INFO cantus-yt: OAUTH INTEGRATION: Token retrieved successfully. Store your refreshToken in cantus.toml: {rt}"
                 );
                 return;
             }
             let err = tok.get("error").and_then(Value::as_str).unwrap_or("");
             if err != "authorization_pending" && err != "slow_down" && !err.is_empty() {
-                eprintln!("[cantus-yt] OAUTH INTEGRATION failed: {err}");
+                eprintln!("ERROR cantus-yt: OAUTH INTEGRATION failed: {err}");
                 return;
             }
         }
@@ -351,20 +362,79 @@ pub async fn fetch_player(
         }
     }
 
+    let inputs = PlayerInputs {
+        visitor_data: visitor_data.as_deref(),
+        po_token: po_token.as_deref(),
+        remote_cipher,
+    };
+    let (body, dynamic_web_ver) =
+        build_player_body(http, state, spec, client_name, video_id, &inputs).await;
+
+    let client_version_hdr = if client_name == "WEB" {
+        dynamic_web_ver.as_deref().unwrap_or(spec.client_version)
+    } else {
+        spec.client_version
+    };
+
+    let mut req = http
+        .post("https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false")
+        .header(reqwest::header::USER_AGENT, spec.user_agent)
+        .header("X-YouTube-Client-Name", spec.client_name_id)
+        .header("X-YouTube-Client-Version", client_version_hdr);
+
+    if let Some(vd) = &visitor_data {
+        req = req.header("X-Goog-Visitor-Id", vd.as_str());
+    }
+    if spec.is_web_origin.0 {
+        req = req
+            .header("Origin", "https://www.youtube.com")
+            .header("Referer", "https://www.youtube.com/");
+    }
+    if spec.supports_oauth.0
+        && let Some(rt) = oauth_refresh_token
+        && let Some(access_token) = state.get_oauth_token(http, rt).await
+    {
+        req = req.bearer_auth(access_token);
+    }
+
+    let resp = req.json(&body).send().await.map_err(|e| e.to_string())?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        let snippet: String = body.chars().take(240).collect();
+        return Err(format!("HTTP {status} body={snippet}"));
+    }
+    let json = resp.json::<Value>().await.map_err(|e| e.to_string())?;
+    Ok((json, po_token))
+}
+
+struct PlayerInputs<'a> {
+    visitor_data: Option<&'a str>,
+    po_token: Option<&'a str>,
+    remote_cipher: Option<&'a RemoteCipherConfig>,
+}
+
+async fn build_player_body(
+    http: &reqwest::Client,
+    state: &YtState,
+    spec: ClientSpec,
+    client_name: &str,
+    video_id: &str,
+    inputs: &PlayerInputs<'_>,
+) -> (Value, Option<String>) {
+    let visitor_data = inputs.visitor_data;
+    let po_token = inputs.po_token;
+    let remote_cipher = inputs.remote_cipher;
     let dynamic_web_ver = if client_name == "WEB" {
         state.get_web_version(http).await
     } else {
         None
     };
 
-    let mut client_obj = build_client_context(
-        client_name,
-        spec,
-        visitor_data.as_deref(),
-        dynamic_web_ver.as_deref(),
-    );
+    let mut client_obj =
+        build_client_context(client_name, spec, visitor_data, dynamic_web_ver.as_deref());
 
-    let use_embed_workaround = spec.is_embedded;
+    let use_embed_workaround = spec.is_embedded.0;
     if use_embed_workaround && let Some(obj) = client_obj.as_object_mut() {
         obj.insert("clientScreen".into(), Value::String("EMBED".into()));
     }
@@ -392,7 +462,7 @@ pub async fn fetch_player(
         );
     }
 
-    if let Some(pot) = po_token.as_deref()
+    if let Some(pot) = po_token
         && let Some(obj) = body.as_object_mut()
     {
         obj.insert(
@@ -410,7 +480,7 @@ pub async fn fetch_player(
         );
     }
 
-    if !spec.supports_oauth
+    if !spec.supports_oauth.0
         && let Some(obj) = context_user_mut(&mut body)
     {
         obj.insert("lockedSafetyMode".into(), Value::Bool(false));
@@ -418,12 +488,11 @@ pub async fn fetch_player(
 
     let mut content_playback = serde_json::Map::new();
     if use_embed_workaround
-        && let Some(flags) =
-            fetch_encrypted_host_flags(http, video_id, visitor_data.as_deref()).await
+        && let Some(flags) = fetch_encrypted_host_flags(http, video_id, visitor_data).await
     {
         content_playback.insert("encryptedHostFlags".into(), Value::String(flags));
     }
-    if spec.require_player_script
+    if spec.require_player_script.0
         && let Some(sts) = state.get_signature_timestamp(http, remote_cipher).await
     {
         content_playback.insert("signatureTimestamp".into(), Value::String(sts));
@@ -437,42 +506,7 @@ pub async fn fetch_player(
         );
     }
 
-    let client_version_hdr = if client_name == "WEB" {
-        dynamic_web_ver.as_deref().unwrap_or(spec.client_version)
-    } else {
-        spec.client_version
-    };
-
-    let mut req = http
-        .post("https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false")
-        .header(reqwest::header::USER_AGENT, spec.user_agent)
-        .header("X-YouTube-Client-Name", spec.client_name_id)
-        .header("X-YouTube-Client-Version", client_version_hdr);
-
-    if let Some(vd) = &visitor_data {
-        req = req.header("X-Goog-Visitor-Id", vd.as_str());
-    }
-    if spec.is_web_origin {
-        req = req
-            .header("Origin", "https://www.youtube.com")
-            .header("Referer", "https://www.youtube.com/");
-    }
-    if spec.supports_oauth
-        && let Some(rt) = oauth_refresh_token
-        && let Some(access_token) = state.get_oauth_token(http, rt).await
-    {
-        req = req.bearer_auth(access_token);
-    }
-
-    let resp = req.json(&body).send().await.map_err(|e| e.to_string())?;
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        let snippet: String = body.chars().take(240).collect();
-        return Err(format!("HTTP {status} body={snippet}"));
-    }
-    let json = resp.json::<Value>().await.map_err(|e| e.to_string())?;
-    Ok((json, po_token))
+    (body, dynamic_web_ver)
 }
 
 fn context_user_mut(body: &mut Value) -> Option<&mut serde_json::Map<String, Value>> {

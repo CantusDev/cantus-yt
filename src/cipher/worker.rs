@@ -12,7 +12,7 @@ pub fn start_worker_thread(mut rx: mpsc::Receiver<WorkerMessage>) -> Result<(), 
             let runtime = match Runtime::new() {
                 Ok(rt) => rt,
                 Err(e) => {
-                    eprintln!("[cantus-yt] quickjs: failed creating quickjs runtime: {e}");
+                    eprintln!("ERROR cantus-yt: quickjs: failed creating quickjs runtime: {e}");
                     return;
                 }
             };
@@ -20,7 +20,7 @@ pub fn start_worker_thread(mut rx: mpsc::Receiver<WorkerMessage>) -> Result<(), 
             let context = match Context::full(&runtime) {
                 Ok(ctx) => ctx,
                 Err(e) => {
-                    eprintln!("[cantus-yt] quickjs: failed creating quickjs context: {e}");
+                    eprintln!("ERROR cantus-yt: quickjs: failed creating quickjs context: {e}");
                     return;
                 }
             };
@@ -53,7 +53,7 @@ pub fn start_worker_thread(mut rx: mpsc::Receiver<WorkerMessage>) -> Result<(), 
             });
 
             if let Err(e) = eval_res {
-                eprintln!("[cantus-yt] quickjs: failed evaluating solver bundle: {e}");
+                eprintln!("ERROR cantus-yt: quickjs: failed evaluating solver bundle: {e}");
                 return;
             }
 

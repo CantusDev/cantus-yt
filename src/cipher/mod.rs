@@ -15,7 +15,6 @@ use url::Url;
 
 #[derive(Clone)]
 pub struct CipherManager {
-    http_client: reqwest::Client,
     player_cache: Arc<RwLock<HashMap<String, Arc<String>>>>,
     sts_cache: Arc<RwLock<HashMap<String, String>>>,
     dynamic_player_url: Arc<RwLock<Option<String>>>,
@@ -24,28 +23,27 @@ pub struct CipherManager {
 
 impl Default for CipherManager {
     fn default() -> Self {
-        Self::new().expect("failed to initialize CipherManager")
+        Self::new()
     }
 }
 
 impl CipherManager {
     /// Creates a new `CipherManager` instance.
-    pub fn new() -> Result<Self, CipherError> {
-        let http_client = reqwest::Client::builder()
-            .build()
-            .map_err(CipherError::HttpError)?;
-
-        Ok(Self {
-            http_client,
+    pub fn new() -> Self {
+        Self {
             player_cache: Arc::new(RwLock::new(HashMap::new())),
             sts_cache: Arc::new(RwLock::new(HashMap::new())),
             dynamic_player_url: Arc::new(RwLock::new(None)),
             dynamic_sts: Arc::new(RwLock::new(None)),
-        })
+        }
     }
 
     /// Returns dynamically resolved player URL, discovering it via `YouTube` if not yet cached.
-    pub async fn get_or_resolve_player_url(&self, base_url: &str) -> Result<String, CipherError> {
+    pub async fn get_or_resolve_player_url(
+        &self,
+        http: &reqwest::Client,
+        base_url: &str,
+    ) -> Result<String, CipherError> {
         {
             let r = self.dynamic_player_url.read().await;
             if let Some(ref url) = *r {
@@ -53,20 +51,26 @@ impl CipherManager {
             }
         }
 
-        let resolved = player::fetch_active_player_url(&self.http_client, base_url).await?;
-        let script = self.get_player(&resolved).await?;
+        let resolved = player::fetch_active_player_url(http, base_url).await?;
+        let script = self.get_player(http, &resolved).await?;
         if let Ok(sts) = parse_sts_timestamp(&script) {
             let mut sts_w = self.dynamic_sts.write().await;
             *sts_w = Some(sts);
         }
 
-        let mut w = self.dynamic_player_url.write().await;
-        *w = Some(resolved.clone());
+        {
+            let mut w = self.dynamic_player_url.write().await;
+            *w = Some(resolved.clone());
+        }
         Ok(resolved)
     }
 
     /// Returns dynamic STS timestamp, resolving it dynamically if not yet cached.
-    pub async fn get_or_resolve_sts(&self, base_url: &str) -> Result<String, CipherError> {
+    pub async fn get_or_resolve_sts(
+        &self,
+        http: &reqwest::Client,
+        base_url: &str,
+    ) -> Result<String, CipherError> {
         {
             let r = self.dynamic_sts.read().await;
             if let Some(ref sts) = *r {
@@ -74,17 +78,16 @@ impl CipherManager {
             }
         }
 
-        let url = self.get_or_resolve_player_url(base_url).await?;
-        self.extract_sts(&url).await
-    }
-
-    /// Normalizes player URL.
-    pub fn normalize_player_url(&self, raw: &str) -> String {
-        normalize_player_url(raw)
+        let url = self.get_or_resolve_player_url(http, base_url).await?;
+        self.extract_sts(http, &url).await
     }
 
     /// Fetches player script from URL (or returns cached script).
-    pub async fn get_player(&self, player_url: &str) -> Result<Arc<String>, CipherError> {
+    pub async fn get_player(
+        &self,
+        http: &reqwest::Client,
+        player_url: &str,
+    ) -> Result<Arc<String>, CipherError> {
         let normalized = normalize_player_url(player_url);
 
         {
@@ -94,8 +97,7 @@ impl CipherManager {
             }
         }
 
-        let resp = self
-            .http_client
+        let resp = http
             .get(&normalized)
             .header(
                 "user-agent",
@@ -116,6 +118,7 @@ impl CipherManager {
     /// Helper that returns player code as `Arc<String>`, handling either raw JS code or a player URL.
     async fn resolve_player_code(
         &self,
+        http: &reqwest::Client,
         player_script_or_url: &str,
     ) -> Result<Arc<String>, CipherError> {
         let trimmed = player_script_or_url.trim();
@@ -124,27 +127,31 @@ impl CipherManager {
             || trimmed.starts_with("/s/player/")
             || trimmed.starts_with("//")
         {
-            if let Ok(p) = self.get_player(trimmed).await {
+            if let Ok(p) = self.get_player(http, trimmed).await {
                 Ok(p)
             } else {
                 // Fall back to dynamic active player discovery
                 let dynamic_url = self
-                    .get_or_resolve_player_url("https://www.youtube.com")
+                    .get_or_resolve_player_url(http, "https://www.youtube.com")
                     .await?;
-                self.get_player(&dynamic_url).await
+                self.get_player(http, &dynamic_url).await
             }
         } else if trimmed.is_empty() {
             let dynamic_url = self
-                .get_or_resolve_player_url("https://www.youtube.com")
+                .get_or_resolve_player_url(http, "https://www.youtube.com")
                 .await?;
-            self.get_player(&dynamic_url).await
+            self.get_player(http, &dynamic_url).await
         } else {
             Ok(Arc::new(trimmed.to_string()))
         }
     }
 
     /// Extracts STS signature timestamp from player script or player URL.
-    pub async fn extract_sts(&self, player_script_or_url: &str) -> Result<String, CipherError> {
+    pub async fn extract_sts(
+        &self,
+        http: &reqwest::Client,
+        player_script_or_url: &str,
+    ) -> Result<String, CipherError> {
         let normalized = normalize_player_url(player_script_or_url);
         {
             let cache = self.sts_cache.read().await;
@@ -153,7 +160,7 @@ impl CipherManager {
             }
         }
 
-        let player_code = self.resolve_player_code(player_script_or_url).await?;
+        let player_code = self.resolve_player_code(http, player_script_or_url).await?;
         let sts = parse_sts_timestamp(&player_code)?;
 
         self.sts_cache.write().await.insert(normalized, sts.clone());
@@ -163,29 +170,23 @@ impl CipherManager {
     /// Dispatches cipher challenge solving via `cantus-js-utils` sidecar.
     pub async fn solve_cipher(
         &self,
+        http: &reqwest::Client,
         player_script_or_url: &str,
         n_param: Option<String>,
         sig: Option<String>,
     ) -> Result<SolveResult, CipherError> {
-        let player_code = self.resolve_player_code(player_script_or_url).await?;
-        let js = crate::js_utils::JsUtilsClient::discover().ok_or_else(|| {
-            CipherError::SolverFailed(
-                "cantus-js-utils not found (set CANTUS_JS_UTILS_CMD or configure remote_cipher)"
-                    .into(),
-            )
-        })?;
-        let res = js
-            .call(
-                "eval",
-                serde_json::json!({
-                    "dom": true,
-                    "url": "https://www.youtube.com/",
-                    "code": format!("(() => {{ {}; return {{ n: args.n, sig: args.sig }}; }})()", player_code),
-                    "args": { "n": n_param, "sig": sig }
-                }),
-            )
-            .await
-            .map_err(CipherError::SolverFailed)?;
+        let player_code = self.resolve_player_code(http, player_script_or_url).await?;
+        let res = crate::js_utils::call(
+            "js.eval",
+            serde_json::json!({
+                "dom": true,
+                "url": "https://www.youtube.com/",
+                "code": format!("(() => {{ {}; return {{ n: args.n, sig: args.sig }}; }})()", player_code),
+                "args": { "n": n_param, "sig": sig }
+            }),
+        )
+        .await
+        .map_err(CipherError::SolverFailed)?;
         Ok(SolveResult {
             n: res.get("n").and_then(|v| v.as_str()).map(str::to_string),
             sig: res.get("sig").and_then(|v| v.as_str()).map(str::to_string),
@@ -198,9 +199,14 @@ impl CipherManager {
     ///
     /// Matches required interface:
     /// `CipherManager::solve_n(n_val: &str, player_script: &str) -> Result<String, CipherError>`
-    pub async fn solve_n(&self, n_val: &str, player_script: &str) -> Result<String, CipherError> {
+    pub async fn solve_n(
+        &self,
+        http: &reqwest::Client,
+        n_val: &str,
+        player_script: &str,
+    ) -> Result<String, CipherError> {
         let solved = self
-            .solve_cipher(player_script, Some(n_val.to_string()), None)
+            .solve_cipher(http, player_script, Some(n_val.to_string()), None)
             .await?;
 
         solved
@@ -211,11 +217,12 @@ impl CipherManager {
     /// Solves the signature cipher challenge using AST / EJS solver.
     pub async fn solve_sig(
         &self,
+        http: &reqwest::Client,
         sig_val: &str,
         player_script: &str,
     ) -> Result<String, CipherError> {
         let solved = self
-            .solve_cipher(player_script, None, Some(sig_val.to_string()))
+            .solve_cipher(http, player_script, None, Some(sig_val.to_string()))
             .await?;
 
         solved
@@ -226,28 +233,22 @@ impl CipherManager {
     /// Solves stream URL via `cantus-js-utils` DOM eval.
     pub async fn solve_eval(
         &self,
+        http: &reqwest::Client,
         player_script_or_url: &str,
         stream_url: &str,
     ) -> Result<String, CipherError> {
-        let player_code = self.resolve_player_code(player_script_or_url).await?;
-        let js = crate::js_utils::JsUtilsClient::discover().ok_or_else(|| {
-            CipherError::SolverFailed(
-                "cantus-js-utils not found (set CANTUS_JS_UTILS_CMD or configure remote_cipher)"
-                    .into(),
-            )
-        })?;
-        let res = js
-            .call(
-                "eval",
-                serde_json::json!({
-                    "dom": true,
-                    "url": "https://www.youtube.com/",
-                    "code": format!("(() => {{ {}; return args.stream_url; }})()", player_code),
-                    "args": { "stream_url": stream_url }
-                }),
-            )
-            .await
-            .map_err(CipherError::SolverFailed)?;
+        let player_code = self.resolve_player_code(http, player_script_or_url).await?;
+        let res = crate::js_utils::call(
+            "js.eval",
+            serde_json::json!({
+                "dom": true,
+                "url": "https://www.youtube.com/",
+                "code": format!("(() => {{ {}; return args.stream_url; }})()", player_code),
+                "args": { "stream_url": stream_url }
+            }),
+        )
+        .await
+        .map_err(CipherError::SolverFailed)?;
         match res {
             serde_json::Value::String(u) => Ok(u),
             _ => Err(CipherError::SolverFailed(
@@ -262,6 +263,7 @@ impl CipherManager {
     /// it solves them and returns the ready-to-stream playable URL.
     pub async fn resolve_stream_url(
         &self,
+        http: &reqwest::Client,
         player_script_or_url: &str,
         stream_url: &str,
         enc_sig: Option<String>,
@@ -285,7 +287,7 @@ impl CipherManager {
         });
 
         let solved = self
-            .solve_cipher(player_script_or_url, target_n, target_sig)
+            .solve_cipher(http, player_script_or_url, target_n, target_sig)
             .await?;
 
         if solved.mode == "ejs" {
@@ -293,12 +295,14 @@ impl CipherManager {
         }
 
         // Fallback to DOM evaluation if AST couldn't solve it
-        self.solve_eval(player_script_or_url, stream_url).await
+        self.solve_eval(http, player_script_or_url, stream_url)
+            .await
     }
 
     /// Resolves stream format URL from either direct `url` or `signature_cipher` / `cipher`.
     pub async fn resolve_format_url(
         &self,
+        http: &reqwest::Client,
         player_script_or_url: &str,
         direct_url: Option<&str>,
         signature_cipher: Option<&str>,
@@ -306,6 +310,7 @@ impl CipherManager {
         if let Some(cipher_str) = signature_cipher {
             let parsed = parse_signature_cipher(cipher_str)?;
             self.resolve_stream_url(
+                http,
                 player_script_or_url,
                 &parsed.stream_url,
                 Some(parsed.encrypted_sig),
@@ -314,7 +319,7 @@ impl CipherManager {
             )
             .await
         } else if let Some(url_str) = direct_url {
-            self.resolve_stream_url(player_script_or_url, url_str, None, None, None)
+            self.resolve_stream_url(http, player_script_or_url, url_str, None, None, None)
                 .await
         } else {
             Err(CipherError::MissingUrl)

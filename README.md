@@ -39,7 +39,6 @@ Add under `[plugins."cantus-yt"]` in `cantus.toml` and place the plugin folder i
 ```toml
 [plugins."cantus-yt"]
 enabled = true
-debug = false
 allowSearch = true
 allowDirectVideoIds = true
 allowDirectPlaylistIds = true
@@ -78,6 +77,15 @@ pass = "your-password"
 ```
 
 </details>
+
+`enabled = false` makes `load_item` return empty; it does not stop the plugin
+process or disable `open_stream`. `remotePot.pass` also accepts the key
+`password`.
+
+Log verbosity is not configured here. `cantus-yt` writes leveled lines to stderr
+(`DEBUG`, `INFO`, `WARN`, `ERROR`) and the node forwards them to `logs/cantus.log`
+under the `cantus::plugin` target. Control them with `pluginLevel` in `[logging]`
+or `plugin = "..."` in `[logging.level]`.
 
 ## Build
 
