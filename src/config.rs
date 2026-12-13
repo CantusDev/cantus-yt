@@ -66,6 +66,8 @@ impl Default for YtConfig {
             clients: vec![
                 "MUSIC".into(),
                 "ANDROID_VR".into(),
+                "VISIONOS".into(),
+                "IOS".into(),
                 "WEB".into(),
                 "TVHTML5".into(),
             ],

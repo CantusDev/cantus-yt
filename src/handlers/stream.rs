@@ -234,8 +234,9 @@ async fn hls_descriptor(
 }
 
 fn collect_candidates(json_val: &Value) -> Option<StreamCandidate> {
-    let mut best_webm: Option<StreamCandidate> = None;
-    let mut best_mp4: Option<StreamCandidate> = None;
+    let mut best_audio_webm: Option<StreamCandidate> = None;
+    let mut best_audio_mp4: Option<StreamCandidate> = None;
+    let mut best_muxed: Option<StreamCandidate> = None;
     for path in ["/streamingData/adaptiveFormats", "/streamingData/formats"] {
         let Some(formats) = json_val.pointer(path).and_then(|v| v.as_array()) else {
             continue;
@@ -278,11 +279,12 @@ fn collect_candidates(json_val: &Value) -> Option<StreamCandidate> {
             } else {
                 "formats"
             };
+            let is_audio = mime.starts_with("audio/");
             let is_webm = mime.contains("webm");
-            let target = if is_webm {
-                &mut best_webm
-            } else {
-                &mut best_mp4
+            let target = match (is_audio, is_webm) {
+                (true, true) => &mut best_audio_webm,
+                (true, false) => &mut best_audio_mp4,
+                (false, _) => &mut best_muxed,
             };
             if target.as_ref().is_none_or(|c| bitrate > c.bitrate) {
                 *target = Some(StreamCandidate {
@@ -297,11 +299,11 @@ fn collect_candidates(json_val: &Value) -> Option<StreamCandidate> {
                 });
             }
         }
-        if best_webm.is_some() || best_mp4.is_some() {
+        if best_audio_webm.is_some() || best_audio_mp4.is_some() || best_muxed.is_some() {
             break;
         }
     }
-    best_webm.or(best_mp4)
+    best_audio_webm.or(best_audio_mp4).or(best_muxed)
 }
 
 async fn resolve_playback_url(
@@ -414,4 +416,63 @@ fn no_stream_error(video_id: &str, failures: &[String]) -> String {
         );
     }
     format!("No playable YouTube stream found for {video_id}. Clients tried: {joined}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collect_candidates;
+    use serde_json::json;
+
+    #[test]
+    fn prefers_audio_only_webm_over_muxed_formats() {
+        let value = json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    { "itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 128_000, "url": "https://example.com/a" },
+                    { "itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 130_000, "url": "https://example.com/b" }
+                ],
+                "formats": [
+                    { "itag": 18, "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "bitrate": 700_000, "url": "https://example.com/c" }
+                ]
+            }
+        });
+
+        let candidate = collect_candidates(&value).expect("candidate");
+        assert_eq!(candidate.itag, Some(251));
+        assert!(candidate.mime.starts_with("audio/"));
+        assert_eq!(candidate.kind, "adaptive");
+    }
+
+    #[test]
+    fn prefers_audio_only_mp4_over_muxed_formats() {
+        let value = json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    { "itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 128_000, "url": "https://example.com/a" }
+                ],
+                "formats": [
+                    { "itag": 18, "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "bitrate": 700_000, "url": "https://example.com/c" }
+                ]
+            }
+        });
+
+        let candidate = collect_candidates(&value).expect("candidate");
+        assert_eq!(candidate.itag, Some(140));
+        assert_eq!(candidate.ext, "mp4");
+    }
+
+    #[test]
+    fn falls_back_to_muxed_formats() {
+        let value = json!({
+            "streamingData": {
+                "formats": [
+                    { "itag": 18, "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "bitrate": 700_000, "url": "https://example.com/c" }
+                ]
+            }
+        });
+
+        let candidate = collect_candidates(&value).expect("candidate");
+        assert_eq!(candidate.itag, Some(18));
+        assert_eq!(candidate.kind, "formats");
+    }
 }
