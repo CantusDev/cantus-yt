@@ -17,6 +17,7 @@ pub struct YtState {
     visitor_data: RwLock<Option<(String, Instant)>>,
     sts: RwLock<Option<(String, Instant)>>,
     web_version: RwLock<Option<(String, Instant)>>,
+    music_version: RwLock<Option<(String, Instant)>>,
     oauth_token: RwLock<Option<(String, Instant)>>,
     generated_refresh_token: RwLock<Option<String>>,
 }
@@ -124,6 +125,49 @@ impl YtState {
             *guard = Some((ver.clone(), Instant::now()));
         }
         Some(ver)
+    }
+
+    pub async fn get_music_version(&self, http: &reqwest::Client) -> Option<String> {
+        {
+            let guard = self.music_version.read().await;
+            if let Some((val, fetched_at)) = guard.as_ref()
+                && fetched_at.elapsed() < STS_TTL
+            {
+                return Some(val.clone());
+            }
+        }
+
+        let html = http
+            .get("https://music.youtube.com")
+            .header(
+                reqwest::header::USER_AGENT,
+                get_client_spec("MUSIC").user_agent,
+            )
+            .send()
+            .await
+            .ok()?
+            .text()
+            .await
+            .ok()?;
+
+        let ver = extract_web_client_version(&html)?;
+        {
+            let mut guard = self.music_version.write().await;
+            *guard = Some((ver.clone(), Instant::now()));
+        }
+        Some(ver)
+    }
+
+    pub async fn get_dynamic_version(
+        &self,
+        http: &reqwest::Client,
+        client_name: &str,
+    ) -> Option<String> {
+        match client_name {
+            "MUSIC" => self.get_music_version(http).await,
+            "WEB" | "WEB_SAFARI" | "MWEB" | "WEBEMBEDDED" => self.get_web_version(http).await,
+            _ => None,
+        }
     }
 
     pub async fn get_oauth_token(
@@ -367,14 +411,10 @@ pub async fn fetch_player(
         po_token: po_token.as_deref(),
         remote_cipher,
     };
-    let (body, dynamic_web_ver) =
+    let (body, dynamic_ver) =
         build_player_body(http, state, spec, client_name, video_id, &inputs).await;
 
-    let client_version_hdr = if client_name == "WEB" {
-        dynamic_web_ver.as_deref().unwrap_or(spec.client_version)
-    } else {
-        spec.client_version
-    };
+    let client_version_hdr = dynamic_ver.as_deref().unwrap_or(spec.client_version);
 
     let mut req = http
         .post("https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false")
@@ -425,14 +465,10 @@ async fn build_player_body(
     let visitor_data = inputs.visitor_data;
     let po_token = inputs.po_token;
     let remote_cipher = inputs.remote_cipher;
-    let dynamic_web_ver = if client_name == "WEB" {
-        state.get_web_version(http).await
-    } else {
-        None
-    };
+    let dynamic_ver = state.get_dynamic_version(http, client_name).await;
 
     let mut client_obj =
-        build_client_context(client_name, spec, visitor_data, dynamic_web_ver.as_deref());
+        build_client_context(client_name, spec, visitor_data, dynamic_ver.as_deref());
 
     let use_embed_workaround = spec.is_embedded.0;
     if use_embed_workaround && let Some(obj) = client_obj.as_object_mut() {
@@ -506,7 +542,7 @@ async fn build_player_body(
         );
     }
 
-    (body, dynamic_web_ver)
+    (body, dynamic_ver)
 }
 
 fn context_user_mut(body: &mut Value) -> Option<&mut serde_json::Map<String, Value>> {
@@ -589,6 +625,9 @@ pub fn extract_json_string_field(text: &str, field: &str) -> Option<String> {
 }
 
 pub fn extract_web_client_version(html: &str) -> Option<String> {
+    if let Some(ver) = extract_json_string_field(html, "INNERTUBE_CLIENT_VERSION") {
+        return Some(ver);
+    }
     let needle = "\"clientName\":\"WEB\",\"clientVersion\":\"";
     if let Some(start) = html.find(needle) {
         let rest = &html[start + needle.len()..];
@@ -643,6 +682,21 @@ mod tests {
         assert_eq!(
             extract_json_string_field(html, "encryptedHostFlags").as_deref(),
             Some("ABC123==")
+        );
+    }
+
+    #[test]
+    fn test_extract_web_client_version_prefers_innertube_version() {
+        let html =
+            r#"{"INNERTUBE_CLIENT_VERSION":"2.20261214.11.00","clientVersion":"1.20261213.16.00"}"#;
+        assert_eq!(
+            extract_web_client_version(html).as_deref(),
+            Some("2.20261214.11.00")
+        );
+        let music = r#"{"INNERTUBE_CLIENT_VERSION":"1.20261213.16.00"}"#;
+        assert_eq!(
+            extract_web_client_version(music).as_deref(),
+            Some("1.20261213.16.00")
         );
     }
 }

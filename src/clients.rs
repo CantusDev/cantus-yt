@@ -35,7 +35,7 @@ fn web_client_spec(name: &str) -> ClientSpec {
         "MUSIC" => ClientSpec {
             client_name: "WEB_REMIX",
             client_name_id: "67",
-            client_version: "1.20261016.01.00",
+            client_version: "1.20261213.16.00",
             user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             player_params: WEB_PLAYER_PARAMS,
             require_player_script: Toggle(true),
@@ -50,7 +50,7 @@ fn web_client_spec(name: &str) -> ClientSpec {
         "MWEB" => ClientSpec {
             client_name: "MWEB",
             client_name_id: "2",
-            client_version: "2.20261016.01.00",
+            client_version: "2.20261214.11.00",
             user_agent: "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1,gzip(gfe)",
             player_params: MOBILE_PLAYER_PARAMS,
             require_player_script: Toggle(true),
@@ -65,7 +65,7 @@ fn web_client_spec(name: &str) -> ClientSpec {
         "WEBEMBEDDED" => ClientSpec {
             client_name: "WEB_EMBEDDED_PLAYER",
             client_name_id: "56",
-            client_version: "2.20261016.01.00",
+            client_version: "2.20261214.11.00",
             user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             player_params: WEB_PLAYER_PARAMS,
             require_player_script: Toggle(true),
@@ -80,7 +80,7 @@ fn web_client_spec(name: &str) -> ClientSpec {
         "WEB_SAFARI" => ClientSpec {
             client_name: "WEB",
             client_name_id: "1",
-            client_version: "2.20261016.01.00",
+            client_version: "2.20261214.11.00",
             user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15,gzip(gfe)",
             player_params: WEB_PLAYER_PARAMS,
             require_player_script: Toggle(true),
@@ -95,7 +95,7 @@ fn web_client_spec(name: &str) -> ClientSpec {
         _ => ClientSpec {
             client_name: "WEB",
             client_name_id: "1",
-            client_version: "2.20261016.01.00",
+            client_version: "2.20261214.11.00",
             user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             player_params: WEB_PLAYER_PARAMS,
             require_player_script: Toggle(true),
@@ -116,7 +116,7 @@ fn mobile_client_spec(name: &str) -> ClientSpec {
             client_name: "ANDROID_MUSIC",
             client_name_id: "21",
             client_version: "7.27.52",
-            user_agent: "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14) gzip",
+            user_agent: "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 11) gzip",
             player_params: MOBILE_PLAYER_PARAMS,
             require_player_script: Toggle(false),
             supports_oauth: Toggle(false),
@@ -130,8 +130,8 @@ fn mobile_client_spec(name: &str) -> ClientSpec {
         "ANDROID" => ClientSpec {
             client_name: "ANDROID",
             client_name_id: "3",
-            client_version: "19.29.35",
-            user_agent: "com.google.android.youtube/19.29.35 (Linux; U; Android 14) gzip",
+            client_version: "21.02.35",
+            user_agent: "com.google.android.youtube/21.02.35 (Linux; U; Android 11) gzip",
             player_params: "",
             require_player_script: Toggle(false),
             supports_oauth: Toggle(false),
@@ -149,7 +149,7 @@ fn mobile_client_spec(name: &str) -> ClientSpec {
             user_agent: "com.google.android.apps.youtube.vr.pico/1.64.34 (Linux; U; Android 10; en_US; A8110 Build/5.13.7) gzip",
             player_params: "",
             require_player_script: Toggle(false),
-            supports_oauth: Toggle(true),
+            supports_oauth: Toggle(false),
             is_embedded: Toggle(false),
             supports_video_loading: Toggle(true),
             supports_search: Toggle(true),
@@ -160,8 +160,8 @@ fn mobile_client_spec(name: &str) -> ClientSpec {
         "IOS" => ClientSpec {
             client_name: "IOS",
             client_name_id: "5",
-            client_version: "21.26.4",
-            user_agent: "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            client_version: "21.32.4",
+            user_agent: "com.google.ios.youtube/21.32.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
             player_params: WEB_PLAYER_PARAMS,
             require_player_script: Toggle(false),
             supports_oauth: Toggle(false),
@@ -261,21 +261,17 @@ pub fn build_client_context(
     name: &str,
     spec: ClientSpec,
     visitor_data: Option<&str>,
-    dynamic_web_version: Option<&str>,
+    dynamic_version: Option<&str>,
 ) -> Value {
-    let version = if name == "WEB" {
-        dynamic_web_version.unwrap_or(spec.client_version)
-    } else {
-        spec.client_version
-    };
+    let version = dynamic_version.unwrap_or(spec.client_version);
 
     let mut client = match name {
         "ANDROID" | "ANDROID_MUSIC" => json!({
             "clientName": spec.client_name,
             "clientVersion": version,
-            "androidSdkVersion": 34,
+            "androidSdkVersion": 30,
             "osName": "Android",
-            "osVersion": "14",
+            "osVersion": "11",
             "hl": "en",
             "gl": "US"
         }),

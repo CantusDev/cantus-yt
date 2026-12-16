@@ -12,7 +12,8 @@ async fn probe_stream_url(
 ) -> Result<(), String> {
     let mut req = http
         .get(url)
-        .header(reqwest::header::USER_AGENT, spec.user_agent);
+        .header(reqwest::header::USER_AGENT, spec.user_agent)
+        .header(reqwest::header::RANGE, "bytes=0-1023");
     if spec.is_web_origin.0 {
         req = req
             .header("Origin", "https://www.youtube.com")
@@ -405,6 +406,14 @@ fn no_stream_error(video_id: &str, failures: &[String]) -> String {
             || lowered.contains("login_required")
     });
     let all_403 = !failures.is_empty() && failures.iter().all(|failure| failure.contains("403"));
+    let rejected = failures.iter().any(|failure| {
+        let lowered = failure.to_lowercase();
+        lowered.contains("precondition check failed")
+            || lowered.contains("failed_precondition")
+            || lowered.contains("failedprecondition")
+            || lowered.contains("invalid argument")
+            || lowered.contains("badrequest")
+    });
     if bot_check {
         return format!(
             "YouTube blocked this server IP for {video_id} (bot check / login required). Use a clean residential egress IP or proxy, and verify YouTube OAuth/poToken config. Clients tried: {joined}"
@@ -415,13 +424,30 @@ fn no_stream_error(video_id: &str, failures: &[String]) -> String {
             "YouTube returned 403 for all clients on {video_id} (likely IP/rate block). Use a different egress IP or proxy. Clients tried: {joined}"
         );
     }
+    if rejected {
+        return format!(
+            "YouTube rejected the request for {video_id} (stale client version or mismatched OAuth credentials). Update the plugin or adjust its client/OAuth config. Clients tried: {joined}"
+        );
+    }
     format!("No playable YouTube stream found for {video_id}. Clients tried: {joined}")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::collect_candidates;
+    use super::{collect_candidates, no_stream_error};
     use serde_json::json;
+
+    #[test]
+    fn reports_rejected_request_hint() {
+        let message = no_stream_error(
+            "abc",
+            &[
+                "ANDROID: fetch_player=HTTP 400 Bad Request body={\"error\":{\"message\":\"Precondition check failed.\"}}".into(),
+                "ANDROID_VR: fetch_player=HTTP 400 Bad Request body={\"error\":{\"message\":\"Request contains an invalid argument.\",\"reason\":\"badRequest\"}}".into(),
+            ],
+        );
+        assert!(message.contains("stale client version or mismatched OAuth credentials"));
+    }
 
     #[test]
     fn prefers_audio_only_webm_over_muxed_formats() {
