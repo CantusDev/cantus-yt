@@ -57,7 +57,7 @@ clients = [
 ]
 
 [plugins."cantus-yt".oauth]
-enabled = false
+enabled = true
 refreshToken = ""
 skipInitialization = false
 
