@@ -27,7 +27,9 @@ async fn probe_stream_url(
     if status.is_success() {
         Ok(())
     } else {
-        Err(format!("HTTP {status}"))
+        let body = resp.text().await.unwrap_or_default();
+        let snippet: String = body.chars().take(240).collect();
+        Err(format!("HTTP {status} {snippet}"))
     }
 }
 
@@ -181,7 +183,12 @@ async fn try_client(
     }
 
     let Some(candidate) = collect_candidates(&json_val) else {
-        return Err(format!("{client_name}: no audio formats"));
+        let reason = if is_sabr_only(&json_val) {
+            "SABR-only response (no direct stream URLs)"
+        } else {
+            "no audio formats"
+        };
+        return Err(format!("{client_name}: {reason}"));
     };
     let ext = candidate.ext.clone();
     let mime = candidate.mime.clone();
@@ -397,6 +404,28 @@ fn stream_headers(spec: ClientSpec) -> Value {
     Value::Object(headers)
 }
 
+fn is_sabr_only(json_val: &Value) -> bool {
+    let Some(data) = json_val.get("streamingData") else {
+        return false;
+    };
+    let has_direct = ["adaptiveFormats", "formats"].iter().any(|key| {
+        data.get(*key)
+            .and_then(Value::as_array)
+            .is_some_and(|formats| {
+                formats.iter().any(|format| {
+                    format.get("url").is_some()
+                        || format.get("signatureCipher").is_some()
+                        || format.get("cipher").is_some()
+                })
+            })
+    });
+    !has_direct
+        && data
+            .get("serverAbrStreamingUrl")
+            .and_then(Value::as_str)
+            .is_some_and(|url| !url.is_empty())
+}
+
 fn no_stream_error(video_id: &str, failures: &[String]) -> String {
     let joined = failures.join("; ");
     let bot_check = failures.iter().any(|failure| {
@@ -434,8 +463,32 @@ fn no_stream_error(video_id: &str, failures: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{collect_candidates, no_stream_error};
+    use super::{collect_candidates, is_sabr_only, no_stream_error};
     use serde_json::json;
+
+    #[test]
+    fn detects_sabr_only_player_response() {
+        let value = json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    { "itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 130_000 }
+                ],
+                "serverAbrStreamingUrl": "https://rr1.example/sabr"
+            }
+        });
+        assert!(is_sabr_only(&value));
+        assert!(collect_candidates(&value).is_none());
+
+        let direct = json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    { "itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 130_000, "url": "https://example.com/a" }
+                ],
+                "serverAbrStreamingUrl": "https://rr1.example/sabr"
+            }
+        });
+        assert!(!is_sabr_only(&direct));
+    }
 
     #[test]
     fn reports_rejected_request_hint() {
