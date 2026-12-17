@@ -334,7 +334,6 @@ async fn load_video(
     cfg: &YtConfig,
     video_id: &str,
 ) -> Result<Value, String> {
-    let oauth_rt = cfg.oauth_refresh_token();
     for client_name in &cfg.clients {
         if !cfg.client_allows_video(client_name) {
             continue;
@@ -343,17 +342,7 @@ async fn load_video(
         if !spec.supports_video_loading.0 {
             continue;
         }
-        match fetch_player(
-            http,
-            state,
-            client_name,
-            video_id,
-            oauth_rt,
-            cfg.remote_cipher.as_ref(),
-            cfg.remote_pot.as_ref(),
-        )
-        .await
-        {
+        match fetch_player(http, state, client_name, video_id, cfg).await {
             Ok((json_val, _po_token)) => {
                 let status = json_val
                     .pointer("/playabilityStatus/status")

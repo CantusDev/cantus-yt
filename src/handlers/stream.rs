@@ -89,7 +89,6 @@ struct Attempt<'a> {
     cipher: &'a CipherManager,
     cfg: &'a YtConfig,
     video_id: &'a str,
-    oauth_rt: Option<&'a str>,
 }
 
 struct StreamCandidate {
@@ -116,7 +115,6 @@ pub async fn handle_open_stream(
         cipher,
         cfg,
         video_id,
-        oauth_rt: cfg.oauth_refresh_token(),
     };
     let mut failures = Vec::new();
     for client_name in &cfg.clients {
@@ -140,16 +138,8 @@ async fn try_client(
     let http = attempt.http;
     let cfg = attempt.cfg;
     let video_id = attempt.video_id;
-    let (json_val, po_token) = match fetch_player(
-        http,
-        attempt.state,
-        client_name,
-        video_id,
-        attempt.oauth_rt,
-        cfg.remote_cipher.as_ref(),
-        cfg.remote_pot.as_ref(),
-    )
-    .await
+    let (json_val, po_token) = match fetch_player(http, attempt.state, client_name, video_id, cfg)
+        .await
     {
         Ok(value) => value,
         Err(error) => {

@@ -149,7 +149,7 @@ fn mobile_client_spec(name: &str) -> ClientSpec {
             user_agent: "com.google.android.apps.youtube.vr.pico/1.64.34 (Linux; U; Android 10; en_US; A8110 Build/5.13.7) gzip",
             player_params: "",
             require_player_script: Toggle(false),
-            supports_oauth: Toggle(false),
+            supports_oauth: Toggle(true),
             is_embedded: Toggle(false),
             supports_video_loading: Toggle(true),
             supports_search: Toggle(true),

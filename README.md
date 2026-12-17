@@ -29,6 +29,8 @@ Choose either a local JS sidecar or remote cipher/PoToken servers:
 
 When `oauth.enabled = true`, `refreshToken = ""`, and `skipInitialization = false`, `cantus-yt` prints a Google device-flow URL (`https://www.google.com/device`) and code to `stderr`. After authorizing, save the printed `refreshToken` into `cantus.toml` so restarts reuse it automatically.
 
+TV and Android VR use different OAuth clients and refresh tokens (same as Lavalink `youtube-source`). The legacy top-level `oauth.refreshToken` is still used for TV. To give `ANDROID_VR` its own token, add an `oauth.vr` block with `refreshToken = ""` and `skipInitialization = false`; after the device flow completes, save the printed VR token under `oauth.vr.refreshToken`.
+
 ## Configuration
 
 Add under `[plugins."cantus-yt"]` in `cantus.toml` and place the plugin folder in `plugins/cantus-yt/`.
@@ -58,6 +60,11 @@ clients = [
 enabled = false
 refreshToken = ""
 skipInitialization = false
+
+# Optional Android VR OAuth client (PICO4). Different refresh token from TV.
+# [plugins."cantus-yt".oauth.vr]
+# refreshToken = ""
+# skipInitialization = false
 
 [plugins."cantus-yt".remoteCipher]
 url = "https://your-cipher-server.example.com"

@@ -1,16 +1,40 @@
 use crate::clients::{ClientSpec, DEFAULT_EMBED_URL, build_client_context, get_client_spec};
-use crate::remote::{
-    RemoteCipherConfig, RemotePoTokenConfig, generate_remote_po_token, get_remote_sts,
-};
+use crate::config::{OAuthClientKind, YtConfig};
+use crate::remote::{RemoteCipherConfig, generate_remote_po_token, get_remote_sts};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 
 const VISITOR_TTL: Duration = Duration::from_secs(600);
 const STS_TTL: Duration = Duration::from_hours(6);
-const OAUTH_CLIENT_ID: &str =
-    "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com";
-const OAUTH_CLIENT_SECRET: &str = "SboVhoG9s0rNafixCSGGKXAT";
+
+struct OAuthClientSpec {
+    client_id: &'static str,
+    client_secret: &'static str,
+    scopes: &'static str,
+    device_model: &'static str,
+}
+
+const OAUTH_TV: OAuthClientSpec = OAuthClientSpec {
+    client_id: "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com",
+    client_secret: "SboVhoG9s0rNafixCSGGKXAT",
+    scopes: "http://gdata.youtube.com https://www.googleapis.com/auth/youtube",
+    device_model: "ytlr::",
+};
+
+const OAUTH_VR: OAuthClientSpec = OAuthClientSpec {
+    client_id: "652469312169-4lvs9bnhr9lpns9v451j5oivd81vjvu1.apps.googleusercontent.com",
+    client_secret: "3fTWrBJI5Uojm1TK7_iJCW5Z",
+    scopes: "https://www.googleapis.com/auth/youtube",
+    device_model: "PICO4",
+};
+
+const fn oauth_spec(kind: OAuthClientKind) -> &'static OAuthClientSpec {
+    match kind {
+        OAuthClientKind::Tv => &OAUTH_TV,
+        OAuthClientKind::Vr => &OAUTH_VR,
+    }
+}
 
 #[derive(Default)]
 pub struct YtState {
@@ -18,8 +42,10 @@ pub struct YtState {
     sts: RwLock<Option<(String, Instant)>>,
     web_version: RwLock<Option<(String, Instant)>>,
     music_version: RwLock<Option<(String, Instant)>>,
-    oauth_token: RwLock<Option<(String, Instant)>>,
-    generated_refresh_token: RwLock<Option<String>>,
+    tv_oauth_token: RwLock<Option<(String, Instant)>>,
+    vr_oauth_token: RwLock<Option<(String, Instant)>>,
+    generated_tv_refresh_token: RwLock<Option<String>>,
+    generated_vr_refresh_token: RwLock<Option<String>>,
 }
 
 impl YtState {
@@ -170,13 +196,31 @@ impl YtState {
         }
     }
 
+    const fn oauth_token_cache(&self, kind: OAuthClientKind) -> &RwLock<Option<(String, Instant)>> {
+        match kind {
+            OAuthClientKind::Tv => &self.tv_oauth_token,
+            OAuthClientKind::Vr => &self.vr_oauth_token,
+        }
+    }
+
+    const fn generated_refresh_token_cache(
+        &self,
+        kind: OAuthClientKind,
+    ) -> &RwLock<Option<String>> {
+        match kind {
+            OAuthClientKind::Tv => &self.generated_tv_refresh_token,
+            OAuthClientKind::Vr => &self.generated_vr_refresh_token,
+        }
+    }
+
     pub async fn get_oauth_token(
         &self,
         http: &reqwest::Client,
+        kind: OAuthClientKind,
         refresh_token: &str,
     ) -> Option<String> {
         {
-            let guard = self.oauth_token.read().await;
+            let guard = self.oauth_token_cache(kind).read().await;
             if let Some((tok, expires_at)) = guard.as_ref()
                 && Instant::now() < *expires_at
             {
@@ -184,15 +228,19 @@ impl YtState {
             }
         }
 
+        let spec = oauth_spec(kind);
         let effective_rt = if refresh_token.is_empty() {
-            self.generated_refresh_token.read().await.clone()?
+            self.generated_refresh_token_cache(kind)
+                .read()
+                .await
+                .clone()?
         } else {
             refresh_token.to_string()
         };
 
         let body = json!({
-            "client_id": OAUTH_CLIENT_ID,
-            "client_secret": OAUTH_CLIENT_SECRET,
+            "client_id": spec.client_id,
+            "client_secret": spec.client_secret,
             "refresh_token": effective_rt,
             "grant_type": "refresh_token"
         });
@@ -206,7 +254,7 @@ impl YtState {
 
         if !resp.status().is_success() {
             eprintln!(
-                "WARN cantus-yt: oauth refresh failed: HTTP {}",
+                "WARN cantus-yt: {kind:?} oauth refresh failed: HTTP {}",
                 resp.status()
             );
             return None;
@@ -221,31 +269,38 @@ impl YtState {
         let refresh_at = Instant::now() + Duration::from_secs(expires_in.saturating_sub(60));
 
         {
-            let mut guard = self.oauth_token.write().await;
+            let mut guard = self.oauth_token_cache(kind).write().await;
             *guard = Some((access_token.clone(), refresh_at));
         }
         Some(access_token)
     }
 
-    pub async fn init_oauth_device_flow(&self, http: &reqwest::Client) {
+    pub async fn init_oauth_device_flow(&self, http: &reqwest::Client, kind: OAuthClientKind) {
+        let spec = oauth_spec(kind);
+        let label = match kind {
+            OAuthClientKind::Tv => "tv",
+            OAuthClientKind::Vr => "vr",
+        };
         let Ok(resp) = http
             .post("https://www.youtube.com/o/oauth2/device/code")
             .json(&json!({
-                "client_id": OAUTH_CLIENT_ID,
-                "scope": "http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content"
+                "client_id": spec.client_id,
+                "scope": spec.scopes,
+                "device_id": random_device_id(),
+                "device_model": spec.device_model
             }))
             .send()
             .await
         else {
-            eprintln!("ERROR cantus-yt: OAUTH: failed to request device code");
+            eprintln!("ERROR cantus-yt: OAUTH({label}): failed to request device code");
             return;
         };
         let Ok(val) = resp.json::<Value>().await else {
-            eprintln!("ERROR cantus-yt: OAUTH: invalid device code response");
+            eprintln!("ERROR cantus-yt: OAUTH({label}): invalid device code response");
             return;
         };
         let Some(device_code) = val.get("device_code").and_then(Value::as_str) else {
-            eprintln!("ERROR cantus-yt: OAUTH: missing device_code: {val}");
+            eprintln!("ERROR cantus-yt: OAUTH({label}): missing device_code: {val}");
             return;
         };
         let user_code = val.get("user_code").and_then(Value::as_str).unwrap_or("");
@@ -264,7 +319,7 @@ impl YtState {
             .unwrap_or(1800);
 
         eprintln!(
-            "INFO cantus-yt: OAUTH INTEGRATION: To give cantus-yt access to your account, go to {verify_url} and enter code {user_code}"
+            "INFO cantus-yt: OAUTH({label}) INTEGRATION: To give cantus-yt access to your account, go to {verify_url} and enter code {user_code}"
         );
 
         let deadline = Instant::now() + Duration::from_secs(expires_in);
@@ -273,8 +328,8 @@ impl YtState {
             let Ok(poll) = http
                 .post("https://www.youtube.com/o/oauth2/token")
                 .json(&json!({
-                    "client_id": OAUTH_CLIENT_ID,
-                    "client_secret": OAUTH_CLIENT_SECRET,
+                    "client_id": spec.client_id,
+                    "client_secret": spec.client_secret,
                     "code": device_code,
                     "grant_type": "http://oauth.net/grant_type/device/1.0"
                 }))
@@ -294,20 +349,37 @@ impl YtState {
                     .and_then(Value::as_u64)
                     .unwrap_or(3600);
                 let refresh_at = Instant::now() + Duration::from_secs(exp.saturating_sub(60));
-                *self.oauth_token.write().await = Some((access_token.to_string(), refresh_at));
-                *self.generated_refresh_token.write().await = Some(rt.to_string());
+                *self.oauth_token_cache(kind).write().await =
+                    Some((access_token.to_string(), refresh_at));
+                *self.generated_refresh_token_cache(kind).write().await = Some(rt.to_string());
                 eprintln!(
-                    "INFO cantus-yt: OAUTH INTEGRATION: Token retrieved successfully. Store your refreshToken in cantus.toml: {rt}"
+                    "INFO cantus-yt: OAUTH({label}) INTEGRATION: Token retrieved successfully. Store your refreshToken in cantus.toml (oauth.vr for vr, oauth.refreshToken for tv): {rt}"
                 );
                 return;
             }
             let err = tok.get("error").and_then(Value::as_str).unwrap_or("");
             if err != "authorization_pending" && err != "slow_down" && !err.is_empty() {
-                eprintln!("ERROR cantus-yt: OAUTH INTEGRATION failed: {err}");
+                eprintln!("ERROR cantus-yt: OAUTH({label}) INTEGRATION failed: {err}");
                 return;
             }
         }
     }
+}
+
+fn random_device_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let mut value = nanos ^ (u128::from(std::process::id()) << 64) ^ 0x9e37_79b9_7f4a_7c15;
+    let mut out = String::with_capacity(32);
+    for _ in 0..32 {
+        value = value
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let nibble = ((value >> 60) & 0xf) as u32;
+        out.push(char::from_digit(nibble, 16).unwrap_or('0'));
+    }
+    out
 }
 
 async fn fetch_player_script_url(http: &reqwest::Client) -> Option<String> {
@@ -378,30 +450,22 @@ pub async fn fetch_player(
     state: &YtState,
     client_name: &str,
     video_id: &str,
-    oauth_refresh_token: Option<&str>,
-    remote_cipher: Option<&RemoteCipherConfig>,
-    remote_pot: Option<&RemotePoTokenConfig>,
+    cfg: &YtConfig,
 ) -> Result<(Value, Option<String>), String> {
     let spec = get_client_spec(client_name);
     let mut visitor_data = state.get_visitor_data(http).await;
     let mut po_token: Option<String> = None;
 
-    if let Some(rp) = remote_pot.filter(|c| c.is_configured()) {
+    if let Some(rp) = cfg.remote_pot.as_ref().filter(|c| c.is_configured()) {
         let uses_pot = matches!(
             client_name,
             "MUSIC" | "WEB" | "WEB_SAFARI" | "WEBEMBEDDED" | "TVHTML5_SIMPLY" | "TV_TCL"
         );
         if uses_pot {
-            let binding = if client_name == "MUSIC" {
-                Some(video_id)
-            } else {
-                Some(visitor_data.as_deref().unwrap_or(video_id))
-            };
-            if let Ok(res) = generate_remote_po_token(http, rp, binding).await {
+            let binding = visitor_data.as_deref().unwrap_or(video_id);
+            if let Ok(res) = generate_remote_po_token(http, rp, Some(binding)).await {
                 po_token = Some(res.po_token);
-                if client_name != "MUSIC" && res.content_binding != video_id {
-                    visitor_data = Some(res.content_binding);
-                }
+                visitor_data = Some(res.content_binding);
             }
         }
     }
@@ -409,7 +473,7 @@ pub async fn fetch_player(
     let inputs = PlayerInputs {
         visitor_data: visitor_data.as_deref(),
         po_token: po_token.as_deref(),
-        remote_cipher,
+        remote_cipher: cfg.remote_cipher.as_ref(),
     };
     let (body, dynamic_ver) =
         build_player_body(http, state, spec, client_name, video_id, &inputs).await;
@@ -430,11 +494,18 @@ pub async fn fetch_player(
             .header("Origin", "https://www.youtube.com")
             .header("Referer", "https://www.youtube.com/");
     }
-    if spec.supports_oauth.0
-        && let Some(rt) = oauth_refresh_token
-        && let Some(access_token) = state.get_oauth_token(http, rt).await
-    {
-        req = req.bearer_auth(access_token);
+    if spec.supports_oauth.0 {
+        let kind = if client_name == "ANDROID_VR" {
+            OAuthClientKind::Vr
+        } else {
+            OAuthClientKind::Tv
+        };
+        let refresh_token = cfg.oauth_refresh_token(kind);
+        if let Some(rt) = refresh_token
+            && let Some(access_token) = state.get_oauth_token(http, kind, rt).await
+        {
+            req = req.bearer_auth(access_token);
+        }
     }
 
     let resp = req.json(&body).send().await.map_err(|e| e.to_string())?;
@@ -470,7 +541,7 @@ async fn build_player_body(
     let mut client_obj =
         build_client_context(client_name, spec, visitor_data, dynamic_ver.as_deref());
 
-    let use_embed_workaround = spec.is_embedded.0;
+    let use_embed_workaround = !spec.supports_oauth.0;
     if use_embed_workaround && let Some(obj) = client_obj.as_object_mut() {
         obj.insert("clientScreen".into(), Value::String("EMBED".into()));
     }
@@ -523,7 +594,7 @@ async fn build_player_body(
     }
 
     let mut content_playback = serde_json::Map::new();
-    if use_embed_workaround
+    if spec.is_embedded.0
         && let Some(flags) = fetch_encrypted_host_flags(http, video_id, visitor_data).await
     {
         content_playback.insert("encryptedHostFlags".into(), Value::String(flags));
@@ -682,6 +753,18 @@ mod tests {
         assert_eq!(
             extract_json_string_field(html, "encryptedHostFlags").as_deref(),
             Some("ABC123==")
+        );
+    }
+
+    #[test]
+    fn test_oauth_clients_use_their_own_tokens() {
+        assert!(get_client_spec("TVHTML5").supports_oauth.0);
+        assert!(get_client_spec("ANDROID_VR").supports_oauth.0);
+        assert!(!get_client_spec("WEB").supports_oauth.0);
+        assert_eq!(oauth_spec(OAuthClientKind::Vr).device_model, "PICO4");
+        assert_ne!(
+            oauth_spec(OAuthClientKind::Tv).client_id,
+            oauth_spec(OAuthClientKind::Vr).client_id
         );
     }
 

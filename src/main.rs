@@ -153,11 +153,11 @@ async fn main() {
                 *cfg.write().await = parsed;
             }
             let oauth = cfg.read().await.oauth.clone();
-            if oauth.enabled && oauth.refresh_token.is_empty() && !oauth.skip_initialization {
+            for kind in oauth.needs_device_flow() {
                 let state = Arc::clone(&state);
                 let http = http.default.clone();
                 tokio::spawn(async move {
-                    state.init_oauth_device_flow(&http).await;
+                    state.init_oauth_device_flow(&http, kind).await;
                 });
             }
             write_response(
