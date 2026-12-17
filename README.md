@@ -27,9 +27,13 @@ Choose either a local JS sidecar or remote cipher/PoToken servers:
 
 ## OAuth (Device Flow)
 
-When `oauth.enabled = true`, `refreshToken = ""`, and `skipInitialization = false`, `cantus-yt` prints a Google device-flow URL (`https://www.google.com/device`) and code to `stderr`. After authorizing, save the printed `refreshToken` into `cantus.toml` so restarts reuse it automatically.
+`oauth.enabled = true` is enough to enable OAuth. TV and Android VR are configured independently, exactly like Lavalink `youtube-source`: use `oauth.tv` for TV and `oauth.vr` for Android VR. Configure only the client(s) you actually use.
 
-TV and Android VR use different OAuth clients and refresh tokens (same as Lavalink `youtube-source`). The legacy top-level `oauth.refreshToken` is still used for TV. To give `ANDROID_VR` its own token, add an `oauth.vr` block with `refreshToken = ""` and `skipInitialization = false`; after the device flow completes, save the printed VR token under `oauth.vr.refreshToken`.
+- If a client has a valid `refreshToken`, it is used directly and device flow is skipped.
+- If a token is empty and `skipInitialization` is not `true`, `cantus-yt` prints a Google device-flow URL (`https://www.google.com/device`) and code to `stderr` for that client. After authorizing, save the printed `refreshToken` into that client's block so restarts reuse it automatically.
+- If only TV is configured, Android VR simply runs without OAuth (and falls back to other clients if it fails), and vice versa.
+- With `enabled = true` and neither `tv` nor `vr` configured, the TV device flow runs (same as `youtube-source`).
+- The legacy top-level `oauth.refreshToken` is still accepted as the TV token for backward compatibility.
 
 ## Configuration
 
@@ -58,13 +62,21 @@ clients = [
 
 [plugins."cantus-yt".oauth]
 enabled = true
-refreshToken = ""
-skipInitialization = false
 
-# Optional Android VR OAuth client (PICO4). Different refresh token from TV.
+# TV and Android VR use different OAuth clients and refresh tokens
+# (same as Lavalink youtube-source). Uncomment only the client(s) you use.
+# Leave skipInitialization unset/false the first time to run device flow;
+# after authorizing, paste the printed refreshToken and set
+# skipInitialization = true (or omit it; a non-empty token skips
+# initialization automatically).
+#
+# [plugins."cantus-yt".oauth.tv]
+# refreshToken = "paste your TV refresh token here if applicable"
+# skipInitialization = true
+#
 # [plugins."cantus-yt".oauth.vr]
-# refreshToken = ""
-# skipInitialization = false
+# refreshToken = "paste your Android VR refresh token here if applicable"
+# skipInitialization = true
 
 [plugins."cantus-yt".remoteCipher]
 url = "https://your-cipher-server.example.com"

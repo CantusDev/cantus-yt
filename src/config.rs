@@ -58,15 +58,25 @@ impl OAuthConfig {
         if !self.enabled {
             return None;
         }
-        match kind {
-            OAuthClientKind::Tv => Some(self.tv.as_ref().map_or_else(
-                || (self.refresh_token.as_str(), self.skip_initialization),
-                |tv| (tv.refresh_token.as_str(), tv.skip_initialization),
-            )),
-            OAuthClientKind::Vr => self
-                .vr
-                .as_ref()
-                .map(|vr| (vr.refresh_token.as_str(), vr.skip_initialization)),
+        let (token, skip) = match kind {
+            OAuthClientKind::Tv => {
+                if let Some(tv) = &self.tv {
+                    (tv.refresh_token.as_str(), tv.skip_initialization)
+                } else if self.vr.is_none() || !self.refresh_token.is_empty() {
+                    (self.refresh_token.as_str(), self.skip_initialization)
+                } else {
+                    return None;
+                }
+            }
+            OAuthClientKind::Vr => {
+                let vr = self.vr.as_ref()?;
+                (vr.refresh_token.as_str(), vr.skip_initialization)
+            }
+        };
+        if token.is_empty() && skip {
+            None
+        } else {
+            Some((token, skip))
         }
     }
 
@@ -75,25 +85,13 @@ impl OAuthConfig {
     }
 
     pub fn needs_device_flow(&self) -> Vec<OAuthClientKind> {
-        if !self.enabled {
-            return Vec::new();
-        }
-        let mut flows = Vec::new();
-        let tv_flow = self.tv.as_ref().map_or_else(
-            || self.vr.is_none() && self.refresh_token.is_empty() && !self.skip_initialization,
-            |tv| tv.refresh_token.is_empty() && !tv.skip_initialization,
-        );
-        if tv_flow {
-            flows.push(OAuthClientKind::Tv);
-        }
-        if self
-            .vr
-            .as_ref()
-            .is_some_and(|vr| vr.refresh_token.is_empty() && !vr.skip_initialization)
-        {
-            flows.push(OAuthClientKind::Vr);
-        }
-        flows
+        [OAuthClientKind::Tv, OAuthClientKind::Vr]
+            .into_iter()
+            .filter(|kind| {
+                self.client_settings(*kind)
+                    .is_some_and(|(token, skip)| token.is_empty() && !skip)
+            })
+            .collect()
     }
 }
 
@@ -239,5 +237,65 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(cfg.oauth.needs_device_flow(), vec![OAuthClientKind::Vr]);
+    }
+
+    #[test]
+    fn enabled_alone_starts_only_tv_device_flow() {
+        let cfg: YtConfig = serde_json::from_value(serde_json::json!({
+            "oauth": { "enabled": true }
+        }))
+        .unwrap();
+        assert_eq!(cfg.oauth_refresh_token(OAuthClientKind::Tv), Some(""));
+        assert_eq!(cfg.oauth_refresh_token(OAuthClientKind::Vr), None);
+        assert_eq!(cfg.oauth.needs_device_flow(), vec![OAuthClientKind::Tv]);
+    }
+
+    #[test]
+    fn tv_only_setup_does_not_start_or_use_vr() {
+        let cfg: YtConfig = serde_json::from_value(serde_json::json!({
+            "oauth": {
+                "enabled": true,
+                "tv": { "refreshToken": "tv-token" }
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            cfg.oauth_refresh_token(OAuthClientKind::Tv),
+            Some("tv-token")
+        );
+        assert_eq!(cfg.oauth_refresh_token(OAuthClientKind::Vr), None);
+        assert!(cfg.oauth.needs_device_flow().is_empty());
+    }
+
+    #[test]
+    fn vr_only_setup_does_not_start_or_use_tv() {
+        let cfg: YtConfig = serde_json::from_value(serde_json::json!({
+            "oauth": {
+                "enabled": true,
+                "vr": { "refreshToken": "vr-token" }
+            }
+        }))
+        .unwrap();
+        assert_eq!(cfg.oauth_refresh_token(OAuthClientKind::Tv), None);
+        assert_eq!(
+            cfg.oauth_refresh_token(OAuthClientKind::Vr),
+            Some("vr-token")
+        );
+        assert!(cfg.oauth.needs_device_flow().is_empty());
+    }
+
+    #[test]
+    fn empty_token_with_skip_initialization_disables_client() {
+        let cfg: YtConfig = serde_json::from_value(serde_json::json!({
+            "oauth": {
+                "enabled": true,
+                "tv": { "refreshToken": "", "skipInitialization": true },
+                "vr": { "refreshToken": "", "skipInitialization": true }
+            }
+        }))
+        .unwrap();
+        assert_eq!(cfg.oauth_refresh_token(OAuthClientKind::Tv), None);
+        assert_eq!(cfg.oauth_refresh_token(OAuthClientKind::Vr), None);
+        assert!(cfg.oauth.needs_device_flow().is_empty());
     }
 }
