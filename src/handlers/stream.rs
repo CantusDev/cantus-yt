@@ -5,6 +5,26 @@ use crate::innertube::{YtState, fetch_player};
 use crate::remote::resolve_url_remote;
 use serde_json::{Value, json};
 
+fn probe_range(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|parsed| {
+            parsed
+                .query_pairs()
+                .find(|(key, _)| key == "clen")
+                .and_then(|(_, value)| value.parse::<u64>().ok())
+        })
+        .filter(|length| *length > 0)
+        .map_or_else(
+            || "bytes=0-1023".to_string(),
+            |length| {
+                let start = length.saturating_sub(1024);
+                let end = length.saturating_sub(1);
+                format!("bytes={start}-{end}")
+            },
+        )
+}
+
 async fn probe_stream_url(
     http: &reqwest::Client,
     url: &str,
@@ -13,7 +33,7 @@ async fn probe_stream_url(
     let mut req = http
         .get(url)
         .header(reqwest::header::USER_AGENT, spec.user_agent)
-        .header(reqwest::header::RANGE, "bytes=0-1023");
+        .header(reqwest::header::RANGE, probe_range(url));
     if spec.is_web_origin.0 {
         req = req
             .header("Origin", "https://www.youtube.com")
@@ -453,7 +473,7 @@ fn no_stream_error(video_id: &str, failures: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{collect_candidates, is_sabr_only, no_stream_error};
+    use super::{collect_candidates, is_sabr_only, no_stream_error, probe_range};
     use serde_json::json;
 
     #[test]
@@ -543,5 +563,29 @@ mod tests {
         let candidate = collect_candidates(&value).expect("candidate");
         assert_eq!(candidate.itag, Some(18));
         assert_eq!(candidate.kind, "formats");
+    }
+
+    #[test]
+    fn probes_bounded_tail_when_length_is_known() {
+        assert_eq!(
+            probe_range("https://rr.example/videoplayback?clen=2959581&itag=251"),
+            "bytes=2958557-2959580"
+        );
+        assert_eq!(
+            probe_range("https://rr.example/videoplayback?clen=512"),
+            "bytes=0-511"
+        );
+    }
+
+    #[test]
+    fn probes_start_when_length_is_missing_or_invalid() {
+        assert_eq!(
+            probe_range("https://rr.example/videoplayback?clen=0"),
+            "bytes=0-1023"
+        );
+        assert_eq!(
+            probe_range("https://rr.example/videoplayback"),
+            "bytes=0-1023"
+        );
     }
 }
